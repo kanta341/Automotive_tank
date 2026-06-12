@@ -21,7 +21,25 @@ DEFAULT_BYTETRACK_CONFIG = MODEL_DIR / "bytetrack.yaml"
 
 BEV_WIDTH = 420
 BEV_HEIGHT = 560
-FLOOR_LABEL_NAMES = ("floor", "sidewalk")
+FLOOR_LABEL_NAMES = (
+    "floor",
+    "sidewalk",
+    "road",
+    "grass",
+    "earth",
+    "field",
+    "sand",
+    "path",
+    "stairs",
+    "stairway",
+    "runway",
+    "dirt track",
+    "land",
+    "step",
+)
+REGION_LABEL_MIN_AREA_RATIO = 0.004
+REGION_LABEL_MIN_AREA_PX = 250
+REGION_LABEL_LIMIT = 36
 
 
 @dataclass(frozen=True)
@@ -159,6 +177,41 @@ def make_color_mask(label_map: np.ndarray) -> Image.Image:
     for label_id in np.unique(label_map):
         color_mask[label_map == label_id] = color_for_label(int(label_id))
     return Image.fromarray(color_mask, mode="RGB")
+
+
+def draw_segmentation_region_labels(
+    image: Image.Image,
+    label_map: np.ndarray,
+    id2label: dict[int, str],
+) -> Image.Image:
+    draw = ImageDraw.Draw(image)
+    image_area = label_map.shape[0] * label_map.shape[1]
+    min_area = max(REGION_LABEL_MIN_AREA_PX, int(image_area * REGION_LABEL_MIN_AREA_RATIO))
+    regions = []
+
+    for label_id in np.unique(label_map):
+        mask = label_map == label_id
+        component_count, components, stats, centroids = cv2.connectedComponentsWithStats(mask.astype(np.uint8), 8)
+        for component_id in range(1, component_count):
+            area = int(stats[component_id, cv2.CC_STAT_AREA])
+            if area < min_area:
+                continue
+            cx, cy = centroids[component_id]
+            regions.append((area, int(label_id), float(cx), float(cy)))
+
+    for _, label_id, cx, cy in sorted(regions, reverse=True)[:REGION_LABEL_LIMIT]:
+        label = id2label.get(label_id, str(label_id))
+        text_bbox = draw.textbbox((cx, cy), label)
+        text_width = text_bbox[2] - text_bbox[0]
+        text_height = text_bbox[3] - text_bbox[1]
+        x = max(0, min(float(image.width - text_width - 8), cx - text_width / 2))
+        y = max(0, min(float(image.height - text_height - 8), cy - text_height / 2))
+        fill = color_for_label(label_id)
+        draw.rectangle((x - 4, y - 3, x + text_width + 4, y + text_height + 3), fill=(0, 0, 0))
+        draw.rectangle((x - 4, y - 3, x + text_width + 4, y + text_height + 3), outline=fill, width=2)
+        draw.text((x, y), label, fill=(255, 255, 255))
+
+    return image
 
 
 def find_label_id(id2label: dict[int, str], label_name: str) -> int | None:
@@ -429,6 +482,7 @@ class AutomotiveImageProcessor:
         label_map, label_summary, seg_seconds = self.segment_image(rgb_image)
         mask = make_color_mask(label_map)
         overlay = Image.blend(rgb_image, mask, alpha=0.55)
+        overlay = draw_segmentation_region_labels(overlay, label_map, self.id2label)
 
         bev_image, bev_objects, bev_meta, bev_seconds = self.build_bev(label_map)
         detections, yolo_seconds = self.track_objects(rgb_image)

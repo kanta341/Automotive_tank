@@ -112,11 +112,14 @@ This client keeps the same keyboard driving controls as `pc_remote_client.py`, a
 
 - `Tank Segmentation + Person Detection`
   - semantic segmentation overlay
+  - semantic region labels for major segmented areas
   - YOLO + ByteTrack person bounding boxes
 - `Tank BEV`
-  - IPM-based bird's-eye view from the segmented `floor` and `sidewalk` regions
+  - IPM-based bird's-eye view from floor-like semantic regions
 
-The display windows intentionally do not draw debug/status text over the real-time images.
+BEV floor-like labels include `floor`, `sidewalk`, `road`, `grass`, `earth`, `field`, `sand`, `path`, `stairs`, `stairway`, `runway`, `dirt track`, `land`, and `step`.
+
+The display windows intentionally do not draw debug/status text over the real-time images. The only text drawn on the overlay is semantic class labeling for segmented regions.
 
 Useful options:
 
