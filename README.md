@@ -25,6 +25,7 @@ automotive_tank/
     linux_tank_control.py
     pc_remote_client.py
     pc_vision_remote_client.py
+    pc_auto_follow_client.py
     pc_gamepad_remote_client.py
 ```
 
@@ -117,7 +118,7 @@ This client keeps the same keyboard driving controls as `pc_remote_client.py`, a
 - `Tank BEV`
   - IPM-based bird's-eye view from floor-like semantic regions
 
-BEV floor-like labels include `floor`, `sidewalk`, `road`, `grass`, `earth`, `field`, `sand`, `path`, `stairs`, `stairway`, `runway`, `dirt track`, `land`, and `step`.
+BEV floor-like labels include `floor`, `sidewalk`, `road`, `grass`, `earth`, `field`, `sand`, `path`, `stairs`, `stairway`, `runway`, `dirt track`, `land`, `step`, `water`, and `bed`.
 
 The display windows intentionally do not draw debug/status text over the real-time images. The only text drawn on the overlay is semantic class labeling for segmented regions.
 
@@ -140,6 +141,36 @@ The vision pipeline uses:
 - ByteTrack: `img_process/model/bytetrack.yaml`
 
 See `img.md` for detailed image pipeline notes.
+
+## PC Auto Follow
+
+Run this client when you want the tank to move automatically from camera perception:
+
+```bash
+python3 tank_control/pc_auto_follow_client.py --linux-ip <LINUX_IP_ADDRESS>
+```
+
+Behavior:
+
+- If YOLO + ByteTrack sees a person, the tank drives toward the person's horizontal image direction.
+- If no person is detected, the tank normally moves forward.
+- If BEV detects an obstacle in the forward corridor, the tank turns toward the side with fewer nearby obstacles.
+- `space` toggles between auto mode and manual keyboard mode.
+- In manual mode, the keys are the same as `pc_remote_client.py`: `w/s`, `d/c`, `a/z`.
+- `q` or `Esc` quits.
+
+Useful tuning options:
+
+```bash
+python3 tank_control/pc_auto_follow_client.py \
+  --linux-ip <LINUX_IP_ADDRESS> \
+  --follow-speed 0.55 \
+  --cruise-speed 0.35 \
+  --obstacle-distance-mm 900 \
+  --obstacle-corridor-half-width-mm 260
+```
+
+The auto client uses the same inverted motor convention as the keyboard client: semantic forward motion is converted to negative `left/right` values before sending to Linux.
 
 ## UDP Control Packet
 

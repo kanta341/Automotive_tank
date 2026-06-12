@@ -14,7 +14,7 @@
 
 - `img_process/model/segformer-b0-finetuned-ade-512-512/`
   - `nvidia/segformer-b0-finetuned-ade-512-512` のローカルモデル一式です。
-  - ADE20Kの床っぽいラベル（`floor`, `sidewalk`, `road`, `grass`, `earth`, `field`, `sand`, `path`, `stairs`, `stairway`, `runway`, `dirt track`, `land`, `step`）を使って床領域を抽出します。
+  - ADE20Kの床っぽいラベル（`floor`, `sidewalk`, `road`, `grass`, `earth`, `field`, `sand`, `path`, `stairs`, `stairway`, `runway`, `dirt track`, `land`, `step`, `water`, `bed`）を使って床領域を抽出します。
 
 - `img_process/model/yolo11n.pt`
   - YOLO11n の重みです。

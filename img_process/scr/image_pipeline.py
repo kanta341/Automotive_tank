@@ -36,6 +36,8 @@ FLOOR_LABEL_NAMES = (
     "dirt track",
     "land",
     "step",
+    "water",
+    "bed",
 )
 REGION_LABEL_MIN_AREA_RATIO = 0.004
 REGION_LABEL_MIN_AREA_PX = 250
