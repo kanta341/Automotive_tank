@@ -119,6 +119,7 @@ class VisionWorker:
         self.lock = threading.Lock()
         self.latest_frame = None
         self.latest_result = None
+        self.latest_result_time = None
         self.overlay_frame = None
         self.bev_frame = None
         self.running = True
@@ -135,9 +136,10 @@ class VisionWorker:
     def snapshot(self):
         with self.lock:
             result = self.latest_result
+            result_time = self.latest_result_time
             overlay = None if self.overlay_frame is None else self.overlay_frame.copy()
             bev = None if self.bev_frame is None else self.bev_frame.copy()
-        return result, overlay, bev
+        return result, result_time, overlay, bev
 
     def stop(self):
         self.running = False
@@ -171,6 +173,7 @@ class VisionWorker:
 
                 with self.lock:
                     self.latest_result = result
+                    self.latest_result_time = time.monotonic()
                     self.overlay_frame = overlay
                     self.bev_frame = bev
 
@@ -239,9 +242,6 @@ def largest_person_detection(detections):
 
 
 def compute_auto_command(result, args):
-    if result is None:
-        return 0.0, 0.0
-
     avoidance = choose_avoidance_turn(result.get("bevObjects", []), args)
     if avoidance is not None:
         return avoidance
@@ -310,6 +310,12 @@ def parse_args():
     parser.add_argument("--avoid-turn-power", type=float, default=0.45)
     parser.add_argument("--obstacle-distance-mm", type=float, default=900.0)
     parser.add_argument("--obstacle-corridor-half-width-mm", type=float, default=260.0)
+    parser.add_argument(
+        "--vision-stale-stop-seconds",
+        type=float,
+        default=2.0,
+        help="Stop in auto mode only after vision results have been unavailable for this long. Set 0 to disable.",
+    )
     return parser.parse_args()
 
 
@@ -349,11 +355,16 @@ def main():
             else:
                 vision.submit(frame)
 
-            result, overlay, bev = vision.snapshot()
+            result, result_time, overlay, bev = vision.snapshot()
             _, _, _, _, _, _, auto_mode = state.semantic_snapshot()
             if auto_mode:
-                left, right = compute_auto_command(result, args)
-                state.set_auto_command(left, right)
+                if result is not None:
+                    result_age = time.monotonic() - result_time if result_time is not None else 0.0
+                    if args.vision_stale_stop_seconds > 0 and result_age > args.vision_stale_stop_seconds:
+                        state.set_auto_command(0.0, 0.0)
+                    else:
+                        left, right = compute_auto_command(result, args)
+                        state.set_auto_command(left, right)
 
             cv2.imshow(WINDOW_OVERLAY, overlay if overlay is not None else frame)
             if bev is None:

@@ -155,6 +155,8 @@ Behavior:
 - If YOLO + ByteTrack sees a person, the tank drives toward the person's horizontal image direction.
 - If no person is detected, the tank normally moves forward.
 - If BEV detects an obstacle in the forward corridor, the tank turns toward the side with fewer nearby obstacles.
+- If vision processing briefly drops a frame or has no fresh result, the PC keeps sending the last auto command instead of immediately sending stop.
+- If vision results stay stale for too long, the PC stops the auto command as a safety fallback.
 - `space` toggles between auto mode and manual keyboard mode.
 - In manual mode, the keys are the same as `pc_remote_client.py`: `w/s`, `d/c`, `a/z`.
 - `q` or `Esc` quits.
@@ -167,10 +169,13 @@ python3 tank_control/pc_auto_follow_client.py \
   --follow-speed 0.55 \
   --cruise-speed 0.35 \
   --obstacle-distance-mm 900 \
-  --obstacle-corridor-half-width-mm 260
+  --obstacle-corridor-half-width-mm 260 \
+  --vision-stale-stop-seconds 2.0
 ```
 
 The auto client uses the same inverted motor convention as the keyboard client: semantic forward motion is converted to negative `left/right` values before sending to Linux.
+
+The Linux controller still has its own communication timeout. Keep the PC auto client running continuously; it sends UDP control packets at 50 Hz even when the vision pipeline is processing in the background.
 
 ## UDP Control Packet
 
