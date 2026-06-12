@@ -1,0 +1,209 @@
+# Automotive Tank
+
+`automotive_tank` is the minimal runtime package for a tank-style autonomous RC vehicle. The project currently combines:
+
+- Raspberry Pi/Linux-side camera streaming and motor control
+- PC-side UDP remote driving
+- real-time semantic segmentation overlay
+- YOLO + ByteTrack human detection
+- IPM-based BEV generation using fixed camera parameters
+
+Large local assets such as model weights are kept out of Git. Place them under `img_process/model/` on machines that run the vision pipeline.
+
+## Directory Layout
+
+```text
+automotive_tank/
+  README.md
+  .gitignore
+  img.md
+  img_process/
+    scr/
+      image_pipeline.py
+    model/                  # local only, ignored by Git
+  tank_control/
+    linux_tank_control.py
+    pc_remote_client.py
+    pc_vision_remote_client.py
+    pc_gamepad_remote_client.py
+```
+
+## Runtime Roles
+
+Linux/Raspberry Pi:
+
+- streams H.264 camera video to the PC on UDP `8000`
+- receives control packets from the PC on UDP `5005`
+- applies smoothed left/right motor output
+- keeps support for turret/gun commands, although the keyboard clients currently send neutral turret/gun values
+- monitors battery voltage through ADS1115 when available
+
+PC:
+
+- receives the UDP video stream
+- sends tank control packets
+- optionally runs segmentation, YOLO human detection, ByteTrack IDs, and BEV display
+
+## Linux Side
+
+Run on the tank:
+
+```bash
+python3 tank_control/linux_tank_control.py
+```
+
+The default PC video destination is:
+
+```text
+172.20.10.2:8000
+```
+
+Override it if the PC IP changes:
+
+```bash
+PC_VIDEO_IP=<PC_IP_ADDRESS> python3 tank_control/linux_tank_control.py
+```
+
+## PC Keyboard Control
+
+Run on the PC:
+
+```bash
+python3 tank_control/pc_remote_client.py --linux-ip <LINUX_IP_ADDRESS>
+```
+
+Keyboard controls:
+
+- `w`: both motors forward
+- `s`: both motors backward
+- `d`: left motor forward
+- `c`: left motor backward
+- `a`: right motor forward
+- `z`: right motor backward
+- `space`: stop commands
+- `q` or `Esc`: quit
+
+Default motor command values:
+
+- `w`: `left=1.00`, `right=1.00`
+- `s`: `left=-1.00`, `right=-1.00`
+- `d`: `left=1.00`, `right=0.00`
+- `c`: `left=-1.00`, `right=0.00`
+- `a`: `left=0.00`, `right=1.00`
+- `z`: `left=0.00`, `right=-1.00`
+
+Reduce motor output for cautious tests:
+
+```bash
+python3 tank_control/pc_remote_client.py --linux-ip <LINUX_IP_ADDRESS> --motor-power 0.30
+```
+
+## PC Vision + Control
+
+Run on the PC when you want live segmentation, human detection, and BEV:
+
+```bash
+python3 tank_control/pc_vision_remote_client.py --linux-ip <LINUX_IP_ADDRESS>
+```
+
+This client keeps the same keyboard driving controls as `pc_remote_client.py`, and additionally opens:
+
+- `Tank Segmentation + Person Detection`
+  - semantic segmentation overlay
+  - YOLO + ByteTrack person bounding boxes
+- `Tank BEV`
+  - IPM-based bird's-eye view from the segmented floor region
+
+Useful options:
+
+```bash
+python3 tank_control/pc_vision_remote_client.py \
+  --linux-ip <LINUX_IP_ADDRESS> \
+  --device auto \
+  --vision-width 640 \
+  --vision-height 360 \
+  --camera-height-mm 120 \
+  --camera-pitch-deg 0
+```
+
+The vision pipeline uses:
+
+- SegFormer: `img_process/model/segformer-b0-finetuned-ade-512-512/`
+- YOLO: `img_process/model/yolo11n.pt`
+- ByteTrack: `img_process/model/bytetrack.yaml`
+
+See `img.md` for detailed image pipeline notes.
+
+## UDP Control Packet
+
+PC sends this packet to Linux UDP port `5005`:
+
+```text
+left,right,yaw,pitch,fire,isGameActive
+```
+
+Example:
+
+```text
+1.00,1.00,0.00,0.00,0,1
+```
+
+Value ranges:
+
+- `left`, `right`, `yaw`, `pitch`: `-1.0` to `1.0`
+- `fire`: reserved, currently `0`
+- `isGameActive`: `0` or `1`
+
+The current keyboard clients send:
+
+```text
+yaw=0.00
+pitch=0.00
+fire=0
+```
+
+Linux receives `left` and `right` as target values, then ramps each motor toward the target by `0.05` every `0.02 s`. A command from `0.00` to `1.00` therefore reaches full output in about `0.4 s`.
+
+## PC Gamepad Client
+
+`pc_gamepad_remote_client.py` is retained for later use, but it depends on the controller being visible to pygame as a gamepad. List detected gamepads:
+
+```bash
+python3 tank_control/pc_gamepad_remote_client.py --list-gamepads
+```
+
+If pygame reports `Found 0 gamepad(s).`, use the keyboard or vision client instead.
+
+## Dependencies
+
+PC side:
+
+- Python 3
+- OpenCV Python (`cv2`)
+- NumPy
+- Pillow
+- PyTorch
+- transformers
+- ultralytics
+- FFmpeg
+- pygame only for `pc_gamepad_remote_client.py`
+
+Linux/Raspberry Pi side:
+
+- Python 3
+- `gpiozero`
+- `pigpio`
+- `rpicam-vid`
+- `adafruit-circuitpython-ads1x15`
+- `board`
+- `busio`
+
+## Git Policy
+
+The Git repository should track source code and documentation only. Keep these local and ignored:
+
+- `img_process/model/`
+- generated outputs
+- captures/videos
+- virtual environments
+- Python caches

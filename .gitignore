@@ -1,0 +1,21 @@
+__pycache__/
+*.py[cod]
+*.log
+.DS_Store
+
+venv/
+.venv/
+env/
+
+*.mp4
+*.mov
+*.avi
+*.mkv
+*.h264
+*.hevc
+
+# Local model weights and generated vision outputs
+img_process/model/
+img_process_outputs/
+outputs/
+captures/
