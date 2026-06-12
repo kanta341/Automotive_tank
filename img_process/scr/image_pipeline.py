@@ -21,7 +21,7 @@ DEFAULT_BYTETRACK_CONFIG = MODEL_DIR / "bytetrack.yaml"
 
 BEV_WIDTH = 420
 BEV_HEIGHT = 560
-FLOOR_LABEL_NAME = "floor"
+FLOOR_LABEL_NAMES = ("floor", "sidewalk")
 
 
 @dataclass(frozen=True)
@@ -168,6 +168,11 @@ def find_label_id(id2label: dict[int, str], label_name: str) -> int | None:
     return None
 
 
+def find_label_ids(id2label: dict[int, str], label_names: Iterable[str]) -> list[int]:
+    label_name_set = set(label_names)
+    return [label_id for label_id, name in id2label.items() if name in label_name_set]
+
+
 def summarize_labels(label_map: np.ndarray, id2label: dict[int, str], limit: int = 8) -> list[dict[str, Any]]:
     total = label_map.size
     label_ids, counts = np.unique(label_map, return_counts=True)
@@ -189,11 +194,11 @@ def summarize_labels(label_map: np.ndarray, id2label: dict[int, str], limit: int
 def contact_objects_from_floor(
     label_map: np.ndarray,
     floor_mask: np.ndarray,
-    floor_id: int,
+    floor_ids: set[int],
     id2label: dict[int, str],
     camera: CameraGeometry,
 ) -> list[dict[str, Any]]:
-    non_floor = label_map != floor_id
+    non_floor = ~np.isin(label_map, list(floor_ids))
     component_count, components, stats, _ = cv2.connectedComponentsWithStats(non_floor.astype(np.uint8), 8)
     objects = []
 
@@ -277,20 +282,12 @@ def draw_bev(
         ],
         fill=(66, 198, 165),
     )
-    draw.text((12, 10), "BEV / metric IPM", fill=(238, 243, 245))
-    draw.text(
-        (12, 28),
-        f"{camera.config.bev_world_width_mm / 1000:.1f}m x {camera.config.bev_world_depth_mm / 1000:.1f}m",
-        fill=(150, 162, 170),
-    )
 
-    for index, obj in enumerate(contact_objects):
+    for obj in contact_objects:
         x, y = obj["bevPoint"]
         color = color_for_label(obj["labelId"])
         radius = 5
         draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=color, outline=(0, 0, 0), width=2)
-        if index < 12:
-            draw.text((x + 7, max(0, y - 7)), obj["label"], fill=(238, 243, 245))
     return image
 
 
@@ -298,18 +295,7 @@ def draw_detection_boxes(image: Image.Image, detections: list[dict[str, Any]]) -
     draw = ImageDraw.Draw(image)
     for detection in detections:
         x1, y1, x2, y2 = detection["bbox"]
-        class_name = detection["className"]
-        target_id = detection["targetId"]
-        label = f"{class_name} #{target_id}" if target_id is not None else class_name
-        text = f"{label} {detection['confidence']:.2f}"
-
         draw.rectangle((x1, y1, x2, y2), outline=(0, 255, 120), width=3)
-        text_bbox = draw.textbbox((x1, y1), text)
-        text_width = text_bbox[2] - text_bbox[0]
-        text_height = text_bbox[3] - text_bbox[1]
-        label_y = max(0, y1 - text_height - 8)
-        draw.rectangle((x1, label_y, x1 + text_width + 10, label_y + text_height + 8), fill=(0, 0, 0))
-        draw.text((x1 + 5, label_y + 4), text, fill=(0, 255, 120))
     return image
 
 
@@ -402,15 +388,16 @@ class AutomotiveImageProcessor:
     def build_bev(self, label_map: np.ndarray) -> tuple[Image.Image, list[dict[str, Any]], dict[str, Any], float]:
         start = time.perf_counter()
         camera = CameraGeometry(self.camera_config, label_map.shape[1], label_map.shape[0])
-        floor_id = find_label_id(self.id2label, FLOOR_LABEL_NAME)
-        if floor_id is None:
+        floor_ids = set(find_label_ids(self.id2label, FLOOR_LABEL_NAMES))
+        if not floor_ids:
             floor_mask = np.zeros_like(label_map, dtype=bool)
             return draw_bev(floor_mask, camera, []), [], {"floorAvailable": False}, time.perf_counter() - start
 
-        floor_mask = label_map == floor_id
-        bev_objects = contact_objects_from_floor(label_map, floor_mask, floor_id, self.id2label, camera)
+        floor_mask = np.isin(label_map, list(floor_ids))
+        bev_objects = contact_objects_from_floor(label_map, floor_mask, floor_ids, self.id2label, camera)
         meta = {
             "floorAvailable": True,
+            "floorLabels": [self.id2label.get(label_id, str(label_id)) for label_id in sorted(floor_ids)],
             "camera": {
                 "focalMm": self.camera_config.focal_mm,
                 "horizontalFovDeg": self.camera_config.horizontal_fov_deg,

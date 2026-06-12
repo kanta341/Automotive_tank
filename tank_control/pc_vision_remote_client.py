@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from pc_remote_client import CommandState, draw_status, handle_key, open_video_receiver, send_loop
+from pc_remote_client import CommandState, handle_key, open_video_receiver, send_loop
 
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
@@ -105,19 +105,6 @@ class VisionWorker:
             remaining = self.process_every_seconds - elapsed
             if remaining > 0:
                 time.sleep(remaining)
-
-
-def draw_vision_status(frame, status):
-    cv2.putText(
-        frame,
-        status,
-        (12, frame.shape[0] - 18),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.55,
-        (0, 255, 255),
-        2,
-        cv2.LINE_AA,
-    )
 
 
 def parse_args():
@@ -227,8 +214,6 @@ def main():
 
             overlay, bev, vision_status = vision.snapshot()
             display = overlay if overlay is not None else frame
-            draw_status(display, state, args.linux_ip, args.control_port, video.video_url)
-            draw_vision_status(display, vision_status)
             cv2.imshow(WINDOW_OVERLAY, display)
 
             if bev is None:

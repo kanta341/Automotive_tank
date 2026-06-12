@@ -14,7 +14,7 @@
 
 - `img_process/model/segformer-b0-finetuned-ade-512-512/`
   - `nvidia/segformer-b0-finetuned-ade-512-512` のローカルモデル一式です。
-  - ADE20Kの `floor` ラベルを使って床領域を抽出します。
+  - ADE20Kの `floor` と `sidewalk` ラベルを使って床領域を抽出します。
 
 - `img_process/model/yolo11n.pt`
   - YOLO11n の重みです。
@@ -84,7 +84,7 @@ results = processor.process_sequence(image_paths, output_dir="img_process_output
   - `className`, `confidence`, `bbox`, `targetId` を含みます。
 
 - `bevObjects`
-  - `floor` 以外の領域と `floor` 領域の下側境界から推定した接地点候補です。
+  - `floor` / `sidewalk` 以外の領域と床領域の下側境界から推定した接地点候補です。
   - `imageContact`, `groundMm`, `bevPoint` を含みます。
 
 - `timings`

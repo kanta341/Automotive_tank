@@ -106,6 +106,8 @@ def send_loop(state, linux_ip, control_port):
     while state.running:
         state.update_gamepad()
         left, right, yaw, pitch, fire, active, _ = state.snapshot()
+        left = -left
+        right = -right
         message = f"{left:.2f},{right:.2f},{yaw:.2f},{pitch:.2f},{fire},{active}"
         sock.sendto(message.encode("utf-8"), (linux_ip, control_port))
         time.sleep(interval)

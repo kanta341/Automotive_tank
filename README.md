@@ -83,14 +83,16 @@ Keyboard controls:
 - `space`: stop commands
 - `q` or `Esc`: quit
 
-Default motor command values:
+The physical motor direction is inverted relative to the original numeric convention. The PC client therefore sends negative values for forward motion and positive values for backward motion.
 
-- `w`: `left=1.00`, `right=1.00`
-- `s`: `left=-1.00`, `right=-1.00`
-- `d`: `left=1.00`, `right=0.00`
-- `c`: `left=-1.00`, `right=0.00`
-- `a`: `left=0.00`, `right=1.00`
-- `z`: `left=0.00`, `right=-1.00`
+Default command values sent to Linux:
+
+- `w`: both motors forward -> `left=-1.00`, `right=-1.00`
+- `s`: both motors backward -> `left=1.00`, `right=1.00`
+- `d`: left motor forward -> `left=-1.00`, `right=0.00`
+- `c`: left motor backward -> `left=1.00`, `right=0.00`
+- `a`: right motor forward -> `left=0.00`, `right=-1.00`
+- `z`: right motor backward -> `left=0.00`, `right=1.00`
 
 Reduce motor output for cautious tests:
 
@@ -112,7 +114,9 @@ This client keeps the same keyboard driving controls as `pc_remote_client.py`, a
   - semantic segmentation overlay
   - YOLO + ByteTrack person bounding boxes
 - `Tank BEV`
-  - IPM-based bird's-eye view from the segmented floor region
+  - IPM-based bird's-eye view from the segmented `floor` and `sidewalk` regions
+
+The display windows intentionally do not draw debug/status text over the real-time images.
 
 Useful options:
 
@@ -162,7 +166,7 @@ pitch=0.00
 fire=0
 ```
 
-Linux receives `left` and `right` as target values, then ramps each motor toward the target by `0.05` every `0.02 s`. A command from `0.00` to `1.00` therefore reaches full output in about `0.4 s`.
+Linux receives `left` and `right` as target values, then ramps each motor toward the target by `0.05` every `0.02 s`. A command from `0.00` to `1.00` or `-1.00` therefore reaches full output in about `0.4 s`.
 
 ## PC Gamepad Client
 

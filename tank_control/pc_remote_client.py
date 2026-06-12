@@ -66,13 +66,17 @@ class CommandState:
         fire = 0
         return left, right, yaw, pitch, fire, active
 
+    def command_snapshot(self):
+        left, right, yaw, pitch, fire, active = self.snapshot()
+        return -left, -right, yaw, pitch, fire, active
+
 
 def send_loop(state, linux_ip, control_port):
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     interval = 1.0 / SEND_HZ
 
     while state.running:
-        left, right, yaw, pitch, fire, active = state.snapshot()
+        left, right, yaw, pitch, fire, active = state.command_snapshot()
         message = f"{left:.2f},{right:.2f},{yaw:.2f},{pitch:.2f},{fire},{active}"
         sock.sendto(message.encode("utf-8"), (linux_ip, control_port))
         time.sleep(interval)
@@ -169,7 +173,7 @@ def open_video_receiver(video_backend, video_port, width, height):
 
 
 def draw_status(frame, state, linux_ip, control_port, video_url):
-    left, right, yaw, pitch, fire, active = state.snapshot()
+    left, right, yaw, pitch, fire, active = state.command_snapshot()
     lines = [
         f"Control UDP -> {linux_ip}:{control_port}",
         f"Video <- {video_url}",
@@ -272,7 +276,6 @@ def main():
                     cv2.LINE_AA,
                 )
 
-            draw_status(frame, state, args.linux_ip, args.control_port, video.video_url)
             cv2.imshow(WINDOW_NAME, frame)
             handle_key(cv2.waitKey(1), state)
 
