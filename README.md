@@ -26,6 +26,7 @@ automotive_tank/
     pc_remote_client.py
     pc_vision_remote_client.py
     pc_auto_follow_client.py
+    local_mapping.py
     pc_gamepad_remote_client.py
 ```
 
@@ -157,6 +158,8 @@ Behavior:
 - If BEV detects an obstacle in the forward corridor, the tank turns toward the side with fewer nearby obstacles.
 - If vision processing briefly drops a frame or has no fresh result, the PC keeps sending the last auto command instead of immediately sending stop.
 - If vision results stay stale for too long, the PC stops the auto command as a safety fallback.
+- The PC estimates tank pose from the left/right motor commands and overlays each BEV traversability result onto a local occupancy map.
+- When the same map cell is observed as both traversable and blocked over time, the later observation overwrites the older one.
 - `space` toggles between auto mode and manual keyboard mode.
 - In manual mode, the keys are the same as `pc_remote_client.py`: `w/s`, `d/c`, `a/z`.
 - `q` or `Esc` quits.
@@ -170,12 +173,27 @@ python3 tank_control/pc_auto_follow_client.py \
   --cruise-speed 0.35 \
   --obstacle-distance-mm 900 \
   --obstacle-corridor-half-width-mm 260 \
-  --vision-stale-stop-seconds 2.0
+  --vision-stale-stop-seconds 2.0 \
+  --wheel-base-mm 170 \
+  --max-wheel-speed-mm-s 450 \
+  --map-resolution-mm 40 \
+  --bev-obstacle-near-keep-mm 350
 ```
 
 The auto client uses the same inverted motor convention as the keyboard client: semantic forward motion is converted to negative `left/right` values before sending to Linux.
 
 The Linux controller still has its own communication timeout. Keep the PC auto client running continuously; it sends UDP control packets at 50 Hz even when the vision pipeline is processing in the background.
+
+Local mapping is dead reckoning only; there are no wheel encoders or external localization sensors in this estimate. Tune these values on the actual tank:
+
+- `--max-wheel-speed-mm-s`: estimated full-power wheel speed
+- `--wheel-base-mm`: effective left/right track spacing
+- `--left-motor-scale`, `--right-motor-scale`: correction for left/right motor mismatch
+- `--motor-ramp-per-s`: estimated command ramp rate; default `2.5` matches the Linux motor ramp
+- `--map-size-mm`, `--map-resolution-mm`: local occupancy map size and cell resolution
+- `--bev-obstacle-near-keep-mm`: depth kept as blocked for each connected non-floor BEV region
+
+The BEV obstacle mask intentionally keeps only the near side of each connected non-floor region. This reduces false blocked areas caused by tall objects being projected onto the ground plane by IPM. Farther cells in that same projected blob are treated as traversable, so later observations from a better angle can cleanly overwrite older map cells.
 
 ## UDP Control Packet
 

@@ -75,6 +75,8 @@ results = processor.process_sequence(image_paths, output_dir="img_process_output
 
 - `bev`
   - IPMで生成した鳥瞰図 `PIL.Image` です。
+  - 走行可能領域は緑、非走行可能領域は赤系で表示します。
+  - 非走行可能領域は、連結した非床領域のうち手前側だけを残すように絞り込んでいます。
 
 - `labels`
   - セマンティックセグメンテーションの主要ラベル集計です。
@@ -86,6 +88,10 @@ results = processor.process_sequence(image_paths, output_dir="img_process_output
 - `bevObjects`
   - 床っぽい領域以外の領域と床領域の下側境界から推定した接地点候補です。
   - `imageContact`, `groundMm`, `bevPoint` を含みます。
+
+- `bevTraversableMask`, `bevObstacleMask`, `bevObservedMask`
+  - `include_arrays=True` の場合のみ返る `numpy.ndarray` です。
+  - PC側のローカルマッピングでは、この走行可能/非走行可能マスクを現在姿勢でグローバル格子へ投影します。
 
 - `timings`
   - セグメンテーション、BEV生成、YOLO + ByteTrack、全体処理の時間です。
@@ -103,3 +109,5 @@ IPMは以下のカメラ条件を使います。
 FOVと焦点距離から画像上の `fx`, `fy`, `cx`, `cy` を計算し、画像ピクセルから床平面へのレイ交差で実床座標を求めます。BEVはデフォルトで幅 `1600 mm`、奥行き `2400 mm` の範囲を `420 x 560 px` に描画します。
 
 実機でカメラが下向きの場合は、`CameraConfig(pitch_deg=...)` を調整してください。
+
+高い障害物はIPM上で奥方向へ伸びた非走行可能領域になりやすいため、`CameraConfig(bev_obstacle_near_keep_mm=...)` で非床連結成分の手前側だけを非走行可能として残します。デフォルトは `350 mm` です。この値を大きくすると障害物を広めに避け、小さくすると奥側の誤投影を走行可能として扱いやすくなります。

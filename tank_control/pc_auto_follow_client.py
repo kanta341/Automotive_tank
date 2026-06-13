@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image
 
 from pc_remote_client import open_video_receiver
+from local_mapping import DifferentialOdometry, LocalOccupancyMapper
 
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
@@ -23,6 +24,7 @@ SEND_HZ = 50
 KEY_HOLD_SECONDS = 0.25
 WINDOW_OVERLAY = "Tank Auto Follow"
 WINDOW_BEV = "Tank Auto Follow BEV"
+WINDOW_MAP = "Tank Local Map"
 OBSTACLE_IGNORE_LABELS = {"person"}
 
 
@@ -165,7 +167,7 @@ class VisionWorker:
                 result = self.processor.process_frame(
                     Image.fromarray(frame_rgb),
                     frame_id=self.frame_id,
-                    include_arrays=False,
+                    include_arrays=True,
                 )
                 overlay = cv2.cvtColor(np.array(result["overlay"]), cv2.COLOR_RGB2BGR)
                 bev = cv2.cvtColor(np.array(result["bev"]), cv2.COLOR_RGB2BGR)
@@ -300,6 +302,8 @@ def parse_args():
     parser.add_argument("--camera-vertical-fov-deg", type=float, default=48.8)
     parser.add_argument("--camera-height-mm", type=float, default=120.0)
     parser.add_argument("--camera-pitch-deg", type=float, default=0.0)
+    parser.add_argument("--bev-obstacle-near-keep-mm", type=float, default=350.0)
+    parser.add_argument("--bev-obstacle-min-area-px", type=int, default=20)
     parser.add_argument("--vision-width", type=int, default=640)
     parser.add_argument("--vision-height", type=int, default=360)
     parser.add_argument("--vision-period", type=float, default=0.1)
@@ -315,6 +319,18 @@ def parse_args():
         type=float,
         default=2.0,
         help="Stop in auto mode only after vision results have been unavailable for this long. Set 0 to disable.",
+    )
+    parser.add_argument("--map-size-mm", type=float, default=8000.0)
+    parser.add_argument("--map-resolution-mm", type=float, default=40.0)
+    parser.add_argument("--wheel-base-mm", type=float, default=170.0)
+    parser.add_argument("--max-wheel-speed-mm-s", type=float, default=450.0)
+    parser.add_argument("--left-motor-scale", type=float, default=1.0)
+    parser.add_argument("--right-motor-scale", type=float, default=1.0)
+    parser.add_argument(
+        "--motor-ramp-per-s",
+        type=float,
+        default=2.5,
+        help="Estimated motor command ramp rate. Default matches Linux 0.05 per 0.02s.",
     )
     return parser.parse_args()
 
@@ -337,15 +353,28 @@ def main():
             vertical_fov_deg=args.camera_vertical_fov_deg,
             height_mm=args.camera_height_mm,
             pitch_deg=args.camera_pitch_deg,
+            bev_obstacle_near_keep_mm=args.bev_obstacle_near_keep_mm,
+            bev_obstacle_min_area_px=args.bev_obstacle_min_area_px,
         ),
         device=args.device,
         yolo_conf=args.yolo_conf,
         yolo_classes=[0],
     )
     vision = VisionWorker(processor, args.vision_width, args.vision_height, args.vision_period)
+    odometry = DifferentialOdometry(
+        wheel_base_mm=args.wheel_base_mm,
+        max_wheel_speed_mm_s=args.max_wheel_speed_mm_s,
+        left_scale=args.left_motor_scale,
+        right_scale=args.right_motor_scale,
+        motor_ramp_per_s=args.motor_ramp_per_s,
+    )
+    mapper = LocalOccupancyMapper(args.map_size_mm, args.map_resolution_mm)
+    last_pose_update = time.monotonic()
+    last_mapped_frame_id = None
 
     cv2.namedWindow(WINDOW_OVERLAY, cv2.WINDOW_NORMAL)
     cv2.namedWindow(WINDOW_BEV, cv2.WINDOW_NORMAL)
+    cv2.namedWindow(WINDOW_MAP, cv2.WINDOW_NORMAL)
 
     try:
         while state.running:
@@ -356,7 +385,7 @@ def main():
                 vision.submit(frame)
 
             result, result_time, overlay, bev = vision.snapshot()
-            _, _, _, _, _, _, auto_mode = state.semantic_snapshot()
+            semantic_left, semantic_right, _, _, _, _, auto_mode = state.semantic_snapshot()
             if auto_mode:
                 if result is not None:
                     result_age = time.monotonic() - result_time if result_time is not None else 0.0
@@ -365,11 +394,21 @@ def main():
                     else:
                         left, right = compute_auto_command(result, args)
                         state.set_auto_command(left, right)
+                        semantic_left, semantic_right, _, _, _, _, _ = state.semantic_snapshot()
+
+            now = time.monotonic()
+            pose = odometry.update(semantic_left, semantic_right, now - last_pose_update)
+            last_pose_update = now
+
+            if result is not None and result.get("frameId") != last_mapped_frame_id:
+                mapper.update_from_bev(pose, result)
+                last_mapped_frame_id = result.get("frameId")
 
             cv2.imshow(WINDOW_OVERLAY, overlay if overlay is not None else frame)
             if bev is None:
                 bev = np.zeros((560, 420, 3), dtype=np.uint8)
             cv2.imshow(WINDOW_BEV, bev)
+            cv2.imshow(WINDOW_MAP, mapper.draw(pose))
             handle_key(cv2.waitKey(1), state)
 
     finally:

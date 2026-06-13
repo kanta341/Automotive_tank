@@ -54,6 +54,8 @@ class CameraConfig:
     bev_world_width_mm: float = 1600.0
     bev_world_depth_mm: float = 2400.0
     bev_near_mm: float = 0.0
+    bev_obstacle_near_keep_mm: float = 350.0
+    bev_obstacle_min_area_px: int = 20
 
 
 class CameraGeometry:
@@ -300,8 +302,47 @@ def contact_objects_from_floor(
     return sorted(objects, key=lambda item: item["bevPoint"][1], reverse=True)[:32]
 
 
-def draw_bev(
+def build_bev_masks(
     floor_mask: np.ndarray,
+    camera: CameraGeometry,
+    obstacle_near_keep_mm: float,
+    obstacle_min_area_px: int,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    bev_y, bev_x = np.indices((BEV_HEIGHT, BEV_WIDTH), dtype=np.float32)
+    x_min = -camera.config.bev_world_width_mm / 2.0
+    z_min = camera.config.bev_near_mm
+    ground_x = x_min + (bev_x / (BEV_WIDTH - 1)) * camera.config.bev_world_width_mm
+    ground_z = z_min + (1.0 - bev_y / (BEV_HEIGHT - 1)) * camera.config.bev_world_depth_mm
+
+    image_x, image_y, observed = camera.ground_to_pixels(ground_x, ground_z)
+    sample_x = np.rint(np.where(observed, image_x, 0)).astype(np.int32)
+    sample_y = np.rint(np.where(observed, image_y, 0)).astype(np.int32)
+    sample_x = np.clip(sample_x, 0, camera.image_width - 1)
+    sample_y = np.clip(sample_y, 0, camera.image_height - 1)
+
+    traversable = observed & floor_mask[sample_y, sample_x]
+    obstacle_candidate = observed & ~floor_mask[sample_y, sample_x]
+    obstacle = np.zeros_like(obstacle_candidate, dtype=bool)
+
+    component_count, components, stats, _ = cv2.connectedComponentsWithStats(obstacle_candidate.astype(np.uint8), 8)
+    for component_id in range(1, component_count):
+        area = int(stats[component_id, cv2.CC_STAT_AREA])
+        if area < obstacle_min_area_px:
+            continue
+
+        component_mask = components == component_id
+        nearest_z = float(np.min(ground_z[component_mask]))
+        near_mask = component_mask & (ground_z <= nearest_z + obstacle_near_keep_mm)
+        far_mask = component_mask & ~near_mask
+        obstacle |= near_mask
+        traversable |= far_mask
+
+    return traversable, obstacle, observed
+
+
+def draw_bev(
+    traversable_mask: np.ndarray,
+    obstacle_mask: np.ndarray,
     camera: CameraGeometry,
     contact_objects: list[dict[str, Any]],
 ) -> Image.Image:
@@ -313,19 +354,8 @@ def draw_bev(
     for x in range(0, BEV_WIDTH, 42):
         cv2.line(canvas, (x, 0), (x, BEV_HEIGHT), (42, 49, 54), 1)
 
-    bev_y, bev_x = np.indices((BEV_HEIGHT, BEV_WIDTH), dtype=np.float32)
-    x_min = -camera.config.bev_world_width_mm / 2.0
-    z_min = camera.config.bev_near_mm
-    ground_x = x_min + (bev_x / (BEV_WIDTH - 1)) * camera.config.bev_world_width_mm
-    ground_z = z_min + (1.0 - bev_y / (BEV_HEIGHT - 1)) * camera.config.bev_world_depth_mm
-
-    image_x, image_y, valid = camera.ground_to_pixels(ground_x, ground_z)
-    sample_x = np.rint(np.where(valid, image_x, 0)).astype(np.int32)
-    sample_y = np.rint(np.where(valid, image_y, 0)).astype(np.int32)
-    sample_x = np.clip(sample_x, 0, camera.image_width - 1)
-    sample_y = np.clip(sample_y, 0, camera.image_height - 1)
-    floor_pixels = valid & floor_mask[sample_y, sample_x]
-    canvas[floor_pixels] = (45, 132, 94)
+    canvas[traversable_mask] = (45, 132, 94)
+    canvas[obstacle_mask] = (132, 58, 54)
 
     image = Image.fromarray(canvas, mode="RGB")
     draw = ImageDraw.Draw(image)
@@ -440,15 +470,38 @@ class AutomotiveImageProcessor:
             )
         return detections, seconds
 
-    def build_bev(self, label_map: np.ndarray) -> tuple[Image.Image, list[dict[str, Any]], dict[str, Any], float]:
+    def build_bev(
+        self,
+        label_map: np.ndarray,
+    ) -> tuple[Image.Image, list[dict[str, Any]], dict[str, Any], np.ndarray, np.ndarray, np.ndarray, float]:
         start = time.perf_counter()
         camera = CameraGeometry(self.camera_config, label_map.shape[1], label_map.shape[0])
         floor_ids = set(find_label_ids(self.id2label, FLOOR_LABEL_NAMES))
         if not floor_ids:
             floor_mask = np.zeros_like(label_map, dtype=bool)
-            return draw_bev(floor_mask, camera, []), [], {"floorAvailable": False}, time.perf_counter() - start
+            traversable_mask, obstacle_mask, observed_mask = build_bev_masks(
+                floor_mask,
+                camera,
+                self.camera_config.bev_obstacle_near_keep_mm,
+                self.camera_config.bev_obstacle_min_area_px,
+            )
+            return (
+                draw_bev(traversable_mask, obstacle_mask, camera, []),
+                [],
+                {"floorAvailable": False},
+                traversable_mask,
+                obstacle_mask,
+                observed_mask,
+                time.perf_counter() - start,
+            )
 
         floor_mask = np.isin(label_map, list(floor_ids))
+        traversable_mask, obstacle_mask, observed_mask = build_bev_masks(
+            floor_mask,
+            camera,
+            self.camera_config.bev_obstacle_near_keep_mm,
+            self.camera_config.bev_obstacle_min_area_px,
+        )
         bev_objects = contact_objects_from_floor(label_map, floor_mask, floor_ids, self.id2label, camera)
         meta = {
             "floorAvailable": True,
@@ -468,9 +521,19 @@ class AutomotiveImageProcessor:
                 "widthMm": self.camera_config.bev_world_width_mm,
                 "depthMm": self.camera_config.bev_world_depth_mm,
                 "nearMm": self.camera_config.bev_near_mm,
+                "obstacleNearKeepMm": self.camera_config.bev_obstacle_near_keep_mm,
+                "obstacleMinAreaPx": self.camera_config.bev_obstacle_min_area_px,
             },
         }
-        return draw_bev(floor_mask, camera, bev_objects), bev_objects, meta, time.perf_counter() - start
+        return (
+            draw_bev(traversable_mask, obstacle_mask, camera, bev_objects),
+            bev_objects,
+            meta,
+            traversable_mask,
+            obstacle_mask,
+            observed_mask,
+            time.perf_counter() - start,
+        )
 
     def process_frame(
         self,
@@ -486,7 +549,15 @@ class AutomotiveImageProcessor:
         overlay = Image.blend(rgb_image, mask, alpha=0.55)
         overlay = draw_segmentation_region_labels(overlay, label_map, self.id2label)
 
-        bev_image, bev_objects, bev_meta, bev_seconds = self.build_bev(label_map)
+        (
+            bev_image,
+            bev_objects,
+            bev_meta,
+            bev_traversable_mask,
+            bev_obstacle_mask,
+            bev_observed_mask,
+            bev_seconds,
+        ) = self.build_bev(label_map)
         detections, yolo_seconds = self.track_objects(rgb_image)
         overlay = draw_detection_boxes(overlay, detections)
 
@@ -508,6 +579,9 @@ class AutomotiveImageProcessor:
         }
         if include_arrays:
             result["labelMap"] = label_map
+            result["bevTraversableMask"] = bev_traversable_mask
+            result["bevObstacleMask"] = bev_obstacle_mask
+            result["bevObservedMask"] = bev_observed_mask
         return result
 
     def process_sequence(
@@ -539,5 +613,5 @@ def serializable_result(result: dict[str, Any]) -> dict[str, Any]:
     return {
         key: value
         for key, value in result.items()
-        if key not in {"overlay", "bev", "labelMap"}
+        if key not in {"overlay", "bev", "labelMap", "bevTraversableMask", "bevObstacleMask", "bevObservedMask"}
     }
