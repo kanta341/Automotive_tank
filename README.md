@@ -1,12 +1,19 @@
 # Automotive Tank
 
-`automotive_tank` is the minimal runtime package for a tank-style autonomous RC vehicle. The project currently combines:
+`automotive_tank` is a PC-assisted autonomous driving stack for a tank-style RC vehicle. The system streams camera images from a Raspberry Pi/Linux vehicle to a PC, runs real-time perception and local mapping on the PC, and sends motion commands back to the vehicle over UDP.
+
+![Automotive Tank prototype](img/IMG_1972.jpg)
+
+The project currently combines:
 
 - Raspberry Pi/Linux-side camera streaming and motor control
 - PC-side UDP remote driving
 - real-time semantic segmentation overlay
 - YOLO + ByteTrack human detection
 - IPM-based BEV generation using fixed camera parameters
+- command-based dead-reckoning pose estimation
+- BEV traversability mapping with later observations overwriting older map cells
+- autonomous person-following with obstacle avoidance
 
 Large local assets such as model weights are kept out of Git. Place them under `img_process/model/` on machines that run the vision pipeline.
 
@@ -17,6 +24,9 @@ automotive_tank/
   README.md
   .gitignore
   img.md
+  img/
+    IMG_1972.jpg
+    IMG_1975.jpg
   img_process/
     scr/
       image_pipeline.py
@@ -45,6 +55,8 @@ PC:
 - receives the UDP video stream
 - sends tank control packets
 - optionally runs segmentation, YOLO human detection, ByteTrack IDs, and BEV display
+- estimates vehicle pose from motor commands when running the auto-follow client
+- fuses BEV traversability observations into a local occupancy map
 
 ## Linux Side
 
@@ -268,3 +280,7 @@ The Git repository should track source code and documentation only. Keep these l
 - captures/videos
 - virtual environments
 - Python caches
+
+## Project Notes
+
+The software in this repository focuses on the perception, BEV projection, local mapping, remote-control, and autonomous-control layers. The physical tank platform and hardware-side construction were produced by another student; this repository builds on that platform to experiment with autonomous-vehicle-style perception and control on a compact RC vehicle.
