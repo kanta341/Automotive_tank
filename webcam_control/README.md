@@ -21,6 +21,14 @@ python3 webcam_control/linux_webcam_tank_control.py
 
 The script keeps the same motor/turret/battery logic as the CSI-camera runtime, but streams video with `ffmpeg` from a V4L2 USB webcam.
 
+For the production gyro-compensated IPM runtime, use:
+
+```bash
+python3 webcam_control/linux_webcam_tank_control_gyro.py
+```
+
+This version keeps the same motor and USB webcam behavior, reads the MPU6050 y-axis gyro angle with the same preprocessing as `linux_mpu6050_monitor.py`, and sends `yAxisAngleDeg` to the PC on UDP `5010`.
+
 Default video settings:
 
 ```text
@@ -59,6 +67,18 @@ Run on the PC:
 
 ```bash
 python3 webcam_control/pc_webcam_vision_remote_client.py --linux-ip <LINUX_IP_ADDRESS>
+```
+
+For gyro-compensated IPM, run:
+
+```bash
+python3 webcam_control/pc_webcam_vision_remote_client_gyro.py --linux-ip <LINUX_IP_ADDRESS>
+```
+
+The gyro client listens on UDP `5010` by default. A positive MPU6050 y-axis integrated angle means the camera is pointing upward, so the PC computes IPM pitch as:
+
+```text
+ipm_pitch_deg = camera_base_pitch_deg - y_axis_angle_deg
 ```
 
 This opens:

@@ -40,7 +40,9 @@ automotive_tank/
     pc_gamepad_remote_client.py
   webcam_control/
     linux_webcam_tank_control.py
+    linux_webcam_tank_control_gyro.py
     pc_webcam_vision_remote_client.py
+    pc_webcam_vision_remote_client_gyro.py
 ```
 
 ## Runtime Roles
