@@ -81,6 +81,30 @@ The gyro client listens on UDP `5010` by default. A positive MPU6050 y-axis inte
 ipm_pitch_deg = camera_base_pitch_deg - y_axis_angle_deg
 ```
 
+The PC gyro client displays the current gyro/IPM status on the video window:
+
+- raw y-axis gyro angle
+- applied y-axis angle
+- IPM pitch
+- image-based gyro hold ON/OFF
+- image motion score
+
+When the camera image is almost unchanged, the client holds the applied gyro angle to prevent slow gyro drift from changing IPM while the tank is stopped. Tune the image hold threshold with:
+
+```bash
+python3 webcam_control/pc_webcam_vision_remote_client_gyro.py \
+  --linux-ip <LINUX_IP_ADDRESS> \
+  --gyro-image-hold-motion-threshold 2.0
+```
+
+Disable the hold logic when needed:
+
+```bash
+python3 webcam_control/pc_webcam_vision_remote_client_gyro.py \
+  --linux-ip <LINUX_IP_ADDRESS> \
+  --disable-gyro-image-hold
+```
+
 This opens:
 
 - `Tank USB Webcam Segmentation + Person Detection`

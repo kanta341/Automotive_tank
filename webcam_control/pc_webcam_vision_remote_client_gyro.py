@@ -25,6 +25,7 @@ from pc_remote_client import CommandState, handle_key, open_video_receiver, send
 
 WINDOW_OVERLAY = "Tank USB Webcam Segmentation + Person Detection"
 WINDOW_BEV = "Tank USB Webcam BEV"
+MOTION_SAMPLE_SIZE = (160, 90)
 
 
 @dataclass(frozen=True)
@@ -42,6 +43,11 @@ class CameraPoseState:
         self.vertical_fov_deg = args.camera_vertical_fov_deg
         self.base_pitch_deg = args.camera_pitch_deg
         self.pose = CameraPose(args.camera_height_mm, args.camera_pitch_deg, 0.0)
+        self.raw_y_axis_angle_deg = 0.0
+        self.applied_y_axis_angle_deg = 0.0
+        self.y_axis_angle_offset_deg = 0.0
+        self.image_hold_active = False
+        self.image_motion_score = 0.0
 
     def update_pitch(self, height_mm, pitch_deg, y_axis_angle_deg=0.0):
         with self.lock:
@@ -50,8 +56,24 @@ class CameraPoseState:
     def update_y_axis_angle(self, height_mm, y_axis_angle_deg):
         # Positive y-axis gyro angle means the camera points upward.
         # CameraGeometry expects positive pitch to point downward, so invert it for IPM.
-        pitch_deg = self.base_pitch_deg - float(y_axis_angle_deg)
-        self.update_pitch(height_mm, pitch_deg, y_axis_angle_deg)
+        with self.lock:
+            self.raw_y_axis_angle_deg = float(y_axis_angle_deg)
+            if not self.image_hold_active:
+                self.applied_y_axis_angle_deg = self.raw_y_axis_angle_deg + self.y_axis_angle_offset_deg
+            pitch_deg = self.base_pitch_deg - self.applied_y_axis_angle_deg
+            self.pose = CameraPose(float(height_mm), pitch_deg, self.applied_y_axis_angle_deg)
+
+    def set_image_motion(self, motion_score, hold_active):
+        with self.lock:
+            was_holding = self.image_hold_active
+            self.image_motion_score = float(motion_score)
+            self.image_hold_active = bool(hold_active)
+            if was_holding and not self.image_hold_active:
+                self.y_axis_angle_offset_deg = self.applied_y_axis_angle_deg - self.raw_y_axis_angle_deg
+            elif not was_holding and self.image_hold_active:
+                self.applied_y_axis_angle_deg = self.raw_y_axis_angle_deg + self.y_axis_angle_offset_deg
+            pitch_deg = self.base_pitch_deg - self.applied_y_axis_angle_deg
+            self.pose = CameraPose(self.pose.height_mm, pitch_deg, self.applied_y_axis_angle_deg)
 
     def camera_config(self):
         with self.lock:
@@ -63,6 +85,17 @@ class CameraPoseState:
             height_mm=pose.height_mm,
             pitch_deg=pose.pitch_deg,
         )
+
+    def snapshot(self):
+        with self.lock:
+            return {
+                "heightMm": self.pose.height_mm,
+                "ipmPitchDeg": self.pose.pitch_deg,
+                "rawYAxisAngleDeg": self.raw_y_axis_angle_deg,
+                "appliedYAxisAngleDeg": self.applied_y_axis_angle_deg,
+                "imageHoldActive": self.image_hold_active,
+                "imageMotionScore": self.image_motion_score,
+            }
 
 
 class VisionWorker:
@@ -203,6 +236,55 @@ def camera_pose_udp_loop(state, port, stop_state):
     sock.close()
 
 
+def make_motion_sample(frame_bgr):
+    gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
+    return cv2.resize(gray, MOTION_SAMPLE_SIZE, interpolation=cv2.INTER_AREA)
+
+
+def frame_motion_score(previous_sample, current_sample):
+    if previous_sample is None or current_sample is None:
+        return 999.0
+    diff = cv2.absdiff(previous_sample, current_sample)
+    return float(np.mean(diff))
+
+
+def draw_gyro_status(frame, camera_pose_state):
+    status = camera_pose_state.snapshot()
+    hold_text = "ON" if status["imageHoldActive"] else "OFF"
+    hold_color = (0, 190, 255) if status["imageHoldActive"] else (70, 230, 130)
+    lines = [
+        f"gyro raw y: {status['rawYAxisAngleDeg']:+.2f} deg",
+        f"gyro applied y: {status['appliedYAxisAngleDeg']:+.2f} deg",
+        f"IPM pitch: {status['ipmPitchDeg']:+.2f} deg",
+        f"image hold: {hold_text}  motion: {status['imageMotionScore']:.2f}",
+    ]
+    x = 12
+    y = 26
+    for index, line in enumerate(lines):
+        color = hold_color if index == 3 else (255, 255, 255)
+        cv2.putText(
+            frame,
+            line,
+            (x, y),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.58,
+            (0, 0, 0),
+            4,
+            cv2.LINE_AA,
+        )
+        cv2.putText(
+            frame,
+            line,
+            (x, y),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.58,
+            color,
+            2,
+            cv2.LINE_AA,
+        )
+        y += 25
+
+
 def parse_args():
     parser = argparse.ArgumentParser(
         description="PC-side tank remote controller for Linux USB-webcam video streaming with gyro IPM pitch"
@@ -235,6 +317,17 @@ def parse_args():
     parser.add_argument("--vision-width", type=int, default=640)
     parser.add_argument("--vision-height", type=int, default=360)
     parser.add_argument("--vision-period", type=float, default=0.1)
+    parser.add_argument(
+        "--gyro-image-hold-motion-threshold",
+        type=float,
+        default=2.0,
+        help="Hold gyro-applied IPM pitch when mean frame difference is below this value.",
+    )
+    parser.add_argument(
+        "--disable-gyro-image-hold",
+        action="store_true",
+        help="Disable image-stationary hold and always apply incoming gyro y-axis angle.",
+    )
     return parser.parse_args()
 
 
@@ -277,6 +370,7 @@ def main():
 
     cv2.namedWindow(WINDOW_OVERLAY, cv2.WINDOW_NORMAL)
     cv2.namedWindow(WINDOW_BEV, cv2.WINDOW_NORMAL)
+    previous_motion_sample = None
 
     try:
         while state.running:
@@ -295,10 +389,21 @@ def main():
                     cv2.LINE_AA,
                 )
             else:
+                current_motion_sample = make_motion_sample(frame)
+                motion_score = frame_motion_score(previous_motion_sample, current_motion_sample)
+                hold_active = (
+                    previous_motion_sample is not None
+                    and not args.disable_gyro_image_hold
+                    and motion_score < args.gyro_image_hold_motion_threshold
+                )
+                camera_pose_state.set_image_motion(motion_score, hold_active)
+                previous_motion_sample = current_motion_sample
                 vision.submit(frame)
 
             overlay, bev, _ = vision.snapshot()
-            cv2.imshow(WINDOW_OVERLAY, overlay if overlay is not None else frame)
+            display = overlay if overlay is not None else frame
+            draw_gyro_status(display, camera_pose_state)
+            cv2.imshow(WINDOW_OVERLAY, display)
 
             if bev is None:
                 bev = np.zeros((560, 420, 3), dtype=np.uint8)
