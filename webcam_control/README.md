@@ -78,3 +78,34 @@ Keyboard controls are the same as the normal PC client:
 - `q` or `Esc`: quit
 
 The PC receiver still expects H.264 UDP on port `8000`, so keep the PC `--width` and `--height` aligned with the Linux `VIDEO_WIDTH` and `VIDEO_HEIGHT`.
+
+Default USB webcam camera geometry:
+
+```text
+--camera-horizontal-fov-deg 47.9
+--camera-vertical-fov-deg 28.1
+--camera-height-mm 120
+--camera-pitch-deg 0
+```
+
+The BEV/IPM calculation uses these values for each processed frame. Height and pitch can be updated later from an IMU/gyro pipeline without changing the vision code by enabling the optional camera-pose UDP listener:
+
+```bash
+python3 webcam_control/pc_webcam_vision_remote_client.py \
+  --linux-ip <LINUX_IP_ADDRESS> \
+  --camera-pose-udp-port 5010
+```
+
+The pose packet format is either CSV:
+
+```text
+height_mm,pitch_deg
+```
+
+or JSON:
+
+```json
+{"heightMm": 120, "pitchDeg": 0}
+```
+
+Until that mechanism is connected, the client uses the fixed default of `120 mm` height and `0 deg` pitch.

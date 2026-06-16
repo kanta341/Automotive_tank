@@ -1,7 +1,10 @@
 import argparse
+import json
+import socket
 import sys
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
@@ -24,9 +27,40 @@ WINDOW_OVERLAY = "Tank USB Webcam Segmentation + Person Detection"
 WINDOW_BEV = "Tank USB Webcam BEV"
 
 
+@dataclass(frozen=True)
+class CameraPose:
+    height_mm: float
+    pitch_deg: float
+
+
+class CameraPoseState:
+    def __init__(self, args):
+        self.lock = threading.Lock()
+        self.focal_mm = args.camera_focal_mm
+        self.horizontal_fov_deg = args.camera_horizontal_fov_deg
+        self.vertical_fov_deg = args.camera_vertical_fov_deg
+        self.pose = CameraPose(args.camera_height_mm, args.camera_pitch_deg)
+
+    def update(self, height_mm, pitch_deg):
+        with self.lock:
+            self.pose = CameraPose(float(height_mm), float(pitch_deg))
+
+    def camera_config(self):
+        with self.lock:
+            pose = self.pose
+        return CameraConfig(
+            focal_mm=self.focal_mm,
+            horizontal_fov_deg=self.horizontal_fov_deg,
+            vertical_fov_deg=self.vertical_fov_deg,
+            height_mm=pose.height_mm,
+            pitch_deg=pose.pitch_deg,
+        )
+
+
 class VisionWorker:
-    def __init__(self, processor, input_width, input_height, process_every_seconds):
+    def __init__(self, processor, camera_pose_state, input_width, input_height, process_every_seconds):
         self.processor = processor
+        self.camera_pose_state = camera_pose_state
         self.input_width = input_width
         self.input_height = input_height
         self.process_every_seconds = process_every_seconds
@@ -74,6 +108,7 @@ class VisionWorker:
 
             start = time.perf_counter()
             try:
+                self.processor.camera_config = self.camera_pose_state.camera_config()
                 frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
                 result = self.processor.process_frame(
                     Image.fromarray(frame_rgb),
@@ -109,6 +144,45 @@ class VisionWorker:
                 time.sleep(remaining)
 
 
+def parse_camera_pose_message(message):
+    message = message.strip()
+    if not message:
+        return None
+    if message.startswith("{"):
+        payload = json.loads(message)
+        height = payload.get("heightMm", payload.get("height_mm"))
+        pitch = payload.get("pitchDeg", payload.get("pitch_deg"))
+        if height is None or pitch is None:
+            return None
+        return float(height), float(pitch)
+
+    parts = [part.strip() for part in message.split(",")]
+    if len(parts) < 2:
+        return None
+    return float(parts[0]), float(parts[1])
+
+
+def camera_pose_udp_loop(state, port, stop_state):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind(("0.0.0.0", port))
+    sock.settimeout(0.2)
+    print(f"Listening for camera pose updates on UDP port {port}. Format: height_mm,pitch_deg")
+    while stop_state.running:
+        try:
+            data, _ = sock.recvfrom(512)
+        except socket.timeout:
+            continue
+
+        try:
+            parsed = parse_camera_pose_message(data.decode("utf-8"))
+            if parsed is not None:
+                state.update(*parsed)
+        except Exception as exc:
+            print(f"Ignoring malformed camera pose packet: {exc}")
+
+    sock.close()
+
+
 def parse_args():
     parser = argparse.ArgumentParser(
         description="PC-side tank remote controller for Linux USB-webcam video streaming"
@@ -128,10 +202,16 @@ def parse_args():
     parser.add_argument("--device", default="auto", help="Torch device: auto, cpu, mps, or cuda")
     parser.add_argument("--yolo-conf", type=float, default=0.25, help="YOLO person confidence threshold")
     parser.add_argument("--camera-focal-mm", type=float, default=3.04)
-    parser.add_argument("--camera-horizontal-fov-deg", type=float, default=62.2)
-    parser.add_argument("--camera-vertical-fov-deg", type=float, default=48.8)
+    parser.add_argument("--camera-horizontal-fov-deg", type=float, default=47.9)
+    parser.add_argument("--camera-vertical-fov-deg", type=float, default=28.1)
     parser.add_argument("--camera-height-mm", type=float, default=120.0)
     parser.add_argument("--camera-pitch-deg", type=float, default=0.0)
+    parser.add_argument(
+        "--camera-pose-udp-port",
+        type=int,
+        default=0,
+        help="Optional UDP port for live camera pose updates: 'height_mm,pitch_deg' or JSON.",
+    )
     parser.add_argument("--vision-width", type=int, default=640)
     parser.add_argument("--vision-height", type=int, default=360)
     parser.add_argument("--vision-period", type=float, default=0.1)
@@ -152,21 +232,24 @@ def main():
     video = open_video_receiver(args.video_backend, args.video_port, args.width, args.height)
     print(f"Video receiver: {args.video_backend} <- {video.video_url}")
     print("Loading segmentation, YOLO, ByteTrack, and BEV pipeline...")
+    camera_pose_state = CameraPoseState(args)
 
     processor = AutomotiveImageProcessor(
-        camera_config=CameraConfig(
-            focal_mm=args.camera_focal_mm,
-            horizontal_fov_deg=args.camera_horizontal_fov_deg,
-            vertical_fov_deg=args.camera_vertical_fov_deg,
-            height_mm=args.camera_height_mm,
-            pitch_deg=args.camera_pitch_deg,
-        ),
+        camera_config=camera_pose_state.camera_config(),
         device=args.device,
         yolo_conf=args.yolo_conf,
         yolo_classes=[0],
     )
+    if args.camera_pose_udp_port > 0:
+        threading.Thread(
+            target=camera_pose_udp_loop,
+            args=(camera_pose_state, args.camera_pose_udp_port, state),
+            daemon=True,
+        ).start()
+
     vision = VisionWorker(
         processor=processor,
+        camera_pose_state=camera_pose_state,
         input_width=args.vision_width,
         input_height=args.vision_height,
         process_every_seconds=args.vision_period,
