@@ -10,21 +10,26 @@ import board
 import busio
 
 
-G_MPS2 = 9.80665
 RAD_TO_DEG = 180.0 / math.pi
+AXES = ("x", "y", "z")
 
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Read MPU6050 acceleration/gyro values and display estimated pose in real time."
+        description="Read MPU6050 gyro values, filter them, and display integrated angles in real time."
     )
     parser.add_argument("--address", type=lambda value: int(value, 0), default=0x68)
     parser.add_argument("--hz", type=float, default=50.0, help="Display/update rate")
     parser.add_argument("--calibration-seconds", type=float, default=2.0)
-    parser.add_argument("--complementary-alpha", type=float, default=0.98)
-    parser.add_argument("--accel-deadband", type=float, default=0.12, help="m/s^2 deadband after gravity removal")
-    parser.add_argument("--velocity-damping", type=float, default=0.995)
+    parser.add_argument("--low-pass-alpha", type=float, default=0.85)
+    parser.add_argument("--gyro-deadband", type=float, default=0.015, help="rad/s deadband after bias correction")
     parser.add_argument("--camera-height-mm", type=float, default=120.0)
+    parser.add_argument(
+        "--camera-pitch-axis",
+        choices=AXES,
+        default="y",
+        help="Integrated gyro angle axis to send as camera pitch when pose UDP is enabled.",
+    )
     parser.add_argument("--pose-udp-ip", default="", help="Optional PC IP for camera pose UDP updates")
     parser.add_argument("--pose-udp-port", type=int, default=5010)
     parser.add_argument(
@@ -53,36 +58,6 @@ def calibrate_gyro(mpu, seconds, hz):
     return bias
 
 
-def accel_angles(accel):
-    ax, ay, az = accel
-    roll = math.atan2(ay, az)
-    pitch = math.atan2(-ax, math.sqrt(ay * ay + az * az))
-    return roll, pitch
-
-
-def rotate_body_to_world(ax, ay, az, roll, pitch, yaw):
-    cr, sr = math.cos(roll), math.sin(roll)
-    cp, sp = math.cos(pitch), math.sin(pitch)
-    cy, sy = math.cos(yaw), math.sin(yaw)
-
-    # R = Rz(yaw) * Ry(pitch) * Rx(roll)
-    r00 = cy * cp
-    r01 = cy * sp * sr - sy * cr
-    r02 = cy * sp * cr + sy * sr
-    r10 = sy * cp
-    r11 = sy * sp * sr + cy * cr
-    r12 = sy * sp * cr - cy * sr
-    r20 = -sp
-    r21 = cp * sr
-    r22 = cp * cr
-
-    return (
-        r00 * ax + r01 * ay + r02 * az,
-        r10 * ax + r11 * ay + r12 * az,
-        r20 * ax + r21 * ay + r22 * az,
-    )
-
-
 def deadband(value, threshold):
     if abs(value) < threshold:
         return 0.0
@@ -93,31 +68,30 @@ def clear_screen():
     sys.stdout.write("\033[2J\033[H")
 
 
-def format_display(accel, gyro, roll, pitch, yaw, velocity, position, temperature, sent_pose):
-    ax, ay, az = accel
-    gx, gy, gz = gyro
-    vx, vy, vz = velocity
-    px, py, pz = position
+def format_display(raw_gyro, corrected_gyro, filtered_gyro, angles, temperature, sent_pose):
+    raw_x, raw_y, raw_z = raw_gyro
+    corr_x, corr_y, corr_z = corrected_gyro
+    filt_x, filt_y, filt_z = filtered_gyro
+    angle_x, angle_y, angle_z = angles
     lines = [
-        "MPU6050 realtime monitor",
+        "MPU6050 gyro realtime monitor",
         "",
-        "Raw 6-axis values",
-        f"  accel m/s^2 : x={ax:+8.3f}  y={ay:+8.3f}  z={az:+8.3f}",
-        f"  gyro  rad/s : x={gx:+8.4f}  y={gy:+8.4f}  z={gz:+8.4f}",
+        "Raw gyro values",
+        f"  raw rad/s      : x={raw_x:+9.5f}  y={raw_y:+9.5f}  z={raw_z:+9.5f}",
+        "Preprocessed gyro values",
+        f"  bias removed   : x={corr_x:+9.5f}  y={corr_y:+9.5f}  z={corr_z:+9.5f}",
+        f"  lowpass+deadband: x={filt_x:+9.5f}  y={filt_y:+9.5f}  z={filt_z:+9.5f}",
         "",
-        "Estimated angle",
-        f"  roll ={roll * RAD_TO_DEG:+8.2f} deg",
-        f"  pitch={pitch * RAD_TO_DEG:+8.2f} deg",
-        f"  yaw  ={yaw * RAD_TO_DEG:+8.2f} deg",
-        "",
-        "Estimated position from acceleration integration",
-        f"  position m : x={px:+8.3f}  y={py:+8.3f}  z={pz:+8.3f}",
-        f"  velocity m/s: x={vx:+8.3f}  y={vy:+8.3f}  z={vz:+8.3f}",
+        "Integrated gyro angle",
+        f"  x-axis angle={angle_x * RAD_TO_DEG:+9.2f} deg",
+        f"  y-axis angle={angle_y * RAD_TO_DEG:+9.2f} deg",
+        f"  z-axis angle={angle_z * RAD_TO_DEG:+9.2f} deg",
         "",
         f"temperature: {temperature:.2f} C",
         f"camera pose UDP: {sent_pose}",
         "",
-        "Notes: position is acceleration integration only and will drift. Press Ctrl+C to stop.",
+        "Axis guide: x/y/z are the MPU6050 board axes. Match them to roll/pitch/yaw by moving the tank.",
+        "Notes: gyro-only angles drift over time. Press Ctrl+C to stop.",
     ]
     return "\n".join(lines)
 
@@ -137,11 +111,9 @@ def main():
     mpu = adafruit_mpu6050.MPU6050(i2c, address=args.address)
     gyro_bias = calibrate_gyro(mpu, args.calibration_seconds, hz)
 
-    accel = mpu.acceleration
-    roll, pitch = accel_angles(accel)
-    yaw = 0.0
-    velocity = [0.0, 0.0, 0.0]
-    position = [0.0, 0.0, 0.0]
+    filtered_gyro = [0.0, 0.0, 0.0]
+    angles = [0.0, 0.0, 0.0]
+    camera_pitch_index = AXES.index(args.camera_pitch_axis)
 
     udp_sock = None
     udp_target = None
@@ -157,43 +129,39 @@ def main():
             dt = max(1e-4, loop_start - last_time)
             last_time = loop_start
 
-            accel = mpu.acceleration
             raw_gyro = mpu.gyro
-            gyro = tuple(raw_gyro[index] - gyro_bias[index] for index in range(3))
             temperature = mpu.temperature
 
-            accel_roll, accel_pitch = accel_angles(accel)
-            alpha = args.complementary_alpha
-            roll = alpha * (roll + gyro[0] * dt) + (1.0 - alpha) * accel_roll
-            pitch = alpha * (pitch + gyro[1] * dt) + (1.0 - alpha) * accel_pitch
-            yaw += gyro[2] * dt
-            yaw = (yaw + math.pi) % (2.0 * math.pi) - math.pi
-
-            world_accel = list(rotate_body_to_world(*accel, roll, pitch, yaw))
-            world_accel[2] -= G_MPS2
-            world_accel = [deadband(value, args.accel_deadband) for value in world_accel]
-
+            corrected_gyro = []
             for index in range(3):
-                velocity[index] = (velocity[index] + world_accel[index] * dt) * args.velocity_damping
-                position[index] += velocity[index] * dt
+                corrected = raw_gyro[index] - gyro_bias[index]
+                corrected = deadband(corrected, args.gyro_deadband)
+                filtered_gyro[index] = (
+                    args.low_pass_alpha * filtered_gyro[index]
+                    + (1.0 - args.low_pass_alpha) * corrected
+                )
+                angles[index] += filtered_gyro[index] * dt
+                angles[index] = (angles[index] + math.pi) % (2.0 * math.pi) - math.pi
+                corrected_gyro.append(corrected)
 
-            pitch_deg = pitch * RAD_TO_DEG
+            camera_pitch_deg = angles[camera_pitch_index] * RAD_TO_DEG
             sent_pose = "disabled"
             if udp_sock is not None and udp_target is not None:
-                packet = make_pose_packet(args.camera_height_mm, pitch_deg, args.pose_udp_json)
+                packet = make_pose_packet(args.camera_height_mm, camera_pitch_deg, args.pose_udp_json)
                 udp_sock.sendto(packet, udp_target)
-                sent_pose = f"{udp_target[0]}:{udp_target[1]} height={args.camera_height_mm:.1f} pitch={pitch_deg:+.2f}"
+                sent_pose = (
+                    f"{udp_target[0]}:{udp_target[1]} "
+                    f"height={args.camera_height_mm:.1f} pitch={camera_pitch_deg:+.2f} "
+                    f"axis={args.camera_pitch_axis}"
+                )
 
             clear_screen()
             print(
                 format_display(
-                    accel,
-                    gyro,
-                    roll,
-                    pitch,
-                    yaw,
-                    velocity,
-                    position,
+                    raw_gyro,
+                    corrected_gyro,
+                    filtered_gyro,
+                    angles,
                     temperature,
                     sent_pose,
                 )

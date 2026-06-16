@@ -133,13 +133,19 @@ Install the MPU6050 library on the Raspberry Pi if needed:
 pip install adafruit-circuitpython-mpu6050
 ```
 
-Display acceleration, gyro, estimated angle, and acceleration-integrated position in real time:
+Display gyro values and integrated gyro angles in real time:
 
 ```bash
 python3 webcam_control/linux_mpu6050_monitor.py
 ```
 
 The script calibrates gyro bias at startup, so keep the tank still for the first few seconds.
+The displayed values are preprocessed with:
+
+- startup gyro bias calibration
+- low-pass filtering
+- deadband around zero angular velocity
+- angular integration
 
 To send live camera pitch updates to the PC vision client:
 
@@ -157,4 +163,12 @@ python3 webcam_control/pc_webcam_vision_remote_client.py \
   --camera-pose-udp-port 5010
 ```
 
-The monitor currently keeps camera height fixed at `120 mm` and sends the measured pitch angle. The displayed position is computed only from acceleration integration and will drift; use it for debugging rather than absolute localization.
+By default, the y-axis integrated gyro angle is sent as camera pitch. If your MPU6050 mounting uses another axis for camera pitch, change it:
+
+```bash
+python3 webcam_control/linux_mpu6050_monitor.py \
+  --pose-udp-ip <PC_IP_ADDRESS> \
+  --camera-pitch-axis x
+```
+
+The monitor currently keeps camera height fixed at `120 mm`. Gyro-only angles still drift over time, but they are much more useful for short-term yaw/pitch correction than acceleration-integrated position.
