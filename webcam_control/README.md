@@ -109,3 +109,52 @@ or JSON:
 ```
 
 Until that mechanism is connected, the client uses the fixed default of `120 mm` height and `0 deg` pitch.
+
+## MPU6050 Monitor
+
+The tank can read an MPU6050 on the same I2C bus as the ADS1115 battery monitor.
+
+Typical I2C addresses:
+
+```text
+ADS1115 : 0x48
+MPU6050 : 0x68
+```
+
+Check the bus on the Raspberry Pi:
+
+```bash
+sudo i2cdetect -y 1
+```
+
+Install the MPU6050 library on the Raspberry Pi if needed:
+
+```bash
+pip install adafruit-circuitpython-mpu6050
+```
+
+Display acceleration, gyro, estimated angle, and acceleration-integrated position in real time:
+
+```bash
+python3 webcam_control/linux_mpu6050_monitor.py
+```
+
+The script calibrates gyro bias at startup, so keep the tank still for the first few seconds.
+
+To send live camera pitch updates to the PC vision client:
+
+```bash
+python3 webcam_control/linux_mpu6050_monitor.py \
+  --pose-udp-ip <PC_IP_ADDRESS> \
+  --pose-udp-port 5010
+```
+
+Run the PC client with the matching listener:
+
+```bash
+python3 webcam_control/pc_webcam_vision_remote_client.py \
+  --linux-ip <LINUX_IP_ADDRESS> \
+  --camera-pose-udp-port 5010
+```
+
+The monitor currently keeps camera height fixed at `120 mm` and sends the measured pitch angle. The displayed position is computed only from acceleration integration and will drift; use it for debugging rather than absolute localization.
