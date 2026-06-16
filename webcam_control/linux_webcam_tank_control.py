@@ -23,7 +23,7 @@ VIDEO_PORT = int(os.getenv("VIDEO_PORT", "8000"))
 VIDEO_DEVICE = os.getenv("VIDEO_DEVICE", "/dev/video0")
 VIDEO_WIDTH = int(os.getenv("VIDEO_WIDTH", "1280"))
 VIDEO_HEIGHT = int(os.getenv("VIDEO_HEIGHT", "720"))
-VIDEO_FPS = int(os.getenv("VIDEO_FPS", "25"))
+VIDEO_FPS = int(os.getenv("VIDEO_FPS", "30"))
 VIDEO_BITRATE = os.getenv("VIDEO_BITRATE", "2000k")
 VIDEO_INPUT_FORMAT = os.getenv("VIDEO_INPUT_FORMAT", "mjpeg")
 
