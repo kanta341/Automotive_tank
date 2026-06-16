@@ -122,6 +122,7 @@ Keyboard controls are the same as the normal PC client:
 - `q` or `Esc`: quit
 
 The PC receiver still expects H.264 UDP on port `8000`, so keep the PC `--width` and `--height` aligned with the Linux `VIDEO_WIDTH` and `VIDEO_HEIGHT`.
+The Linux ffmpeg stream repeats H.264 headers and sends regular keyframes so the PC receiver can recover if it starts after the tank process or briefly loses packets.
 
 Default USB webcam camera geometry:
 
