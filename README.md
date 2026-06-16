@@ -38,6 +38,9 @@ automotive_tank/
     pc_auto_follow_client.py
     local_mapping.py
     pc_gamepad_remote_client.py
+  webcam_control/
+    linux_webcam_tank_control.py
+    pc_webcam_vision_remote_client.py
 ```
 
 ## Runtime Roles
@@ -154,6 +157,24 @@ The vision pipeline uses:
 - ByteTrack: `img_process/model/bytetrack.yaml`
 
 See `img.md` for detailed image pipeline notes.
+
+## USB Webcam Runtime
+
+If the Raspberry Pi CSI camera connector is unavailable, use the USB webcam runtime in `webcam_control/`.
+
+Linux/Raspberry Pi side:
+
+```bash
+python3 webcam_control/linux_webcam_tank_control.py
+```
+
+PC side:
+
+```bash
+python3 webcam_control/pc_webcam_vision_remote_client.py --linux-ip <LINUX_IP_ADDRESS>
+```
+
+The Linux script keeps the same control packet format and motor logic as `linux_tank_control.py`, but captures `/dev/video0` with `ffmpeg` instead of `rpicam-vid`. See `webcam_control/README.md` for USB camera format and resolution options.
 
 ## PC Auto Follow
 

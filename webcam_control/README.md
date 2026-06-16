@@ -1,0 +1,80 @@
+# USB Webcam Control
+
+This directory contains the USB-webcam version of the tank runtime.
+
+Use this when the Raspberry Pi CSI camera connector is unavailable and a USB webcam appears in `lsusb` / `/dev/video*`.
+
+## Linux/Raspberry Pi Side
+
+Check the video device:
+
+```bash
+v4l2-ctl --list-devices
+v4l2-ctl --device=/dev/video0 --list-formats-ext
+```
+
+Run on the tank:
+
+```bash
+python3 webcam_control/linux_webcam_tank_control.py
+```
+
+The script keeps the same motor/turret/battery logic as the CSI-camera runtime, but streams video with `ffmpeg` from a V4L2 USB webcam.
+
+Default video settings:
+
+```text
+VIDEO_DEVICE=/dev/video0
+VIDEO_WIDTH=1280
+VIDEO_HEIGHT=720
+VIDEO_FPS=25
+VIDEO_INPUT_FORMAT=mjpeg
+VIDEO_BITRATE=2000k
+PC_VIDEO_IP=172.20.10.2
+VIDEO_PORT=8000
+CONTROL_PORT=5005
+```
+
+Override them when needed:
+
+```bash
+VIDEO_DEVICE=/dev/video2 \
+VIDEO_WIDTH=640 \
+VIDEO_HEIGHT=480 \
+VIDEO_FPS=15 \
+VIDEO_INPUT_FORMAT=mjpeg \
+PC_VIDEO_IP=<PC_IP_ADDRESS> \
+python3 webcam_control/linux_webcam_tank_control.py
+```
+
+If the webcam does not support MJPEG at the selected resolution, try:
+
+```bash
+VIDEO_INPUT_FORMAT=yuyv422 python3 webcam_control/linux_webcam_tank_control.py
+```
+
+## PC Side
+
+Run on the PC:
+
+```bash
+python3 webcam_control/pc_webcam_vision_remote_client.py --linux-ip <LINUX_IP_ADDRESS>
+```
+
+This opens:
+
+- `Tank USB Webcam Segmentation + Person Detection`
+- `Tank USB Webcam BEV`
+
+Keyboard controls are the same as the normal PC client:
+
+- `w`: both motors forward
+- `s`: both motors backward
+- `d`: left motor forward
+- `c`: left motor backward
+- `a`: right motor forward
+- `z`: right motor backward
+- `space`: stop commands
+- `q` or `Esc`: quit
+
+The PC receiver still expects H.264 UDP on port `8000`, so keep the PC `--width` and `--height` aligned with the Linux `VIDEO_WIDTH` and `VIDEO_HEIGHT`.
