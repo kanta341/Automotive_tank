@@ -1,10 +1,22 @@
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import cv2
 import numpy as np
+
+
+NATIVE_DIR = Path(__file__).resolve().parents[1] / "native"
+if NATIVE_DIR.exists() and str(NATIVE_DIR) not in sys.path:
+    sys.path.insert(0, str(NATIVE_DIR))
+
+try:
+    from automotive_tank_native import rollout_candidates as native_rollout_candidates
+except ImportError:
+    native_rollout_candidates = None
 
 
 FRONT_REGION_COLOR = (0, 215, 255)
@@ -179,6 +191,56 @@ class BEVLatticePlanner:
         target_x_mm: float,
         target_z_mm: float,
     ) -> list[CandidatePath]:
+        if native_rollout_candidates is not None:
+            try:
+                native_rows = native_rollout_candidates(
+                    obstacle_mask.astype(np.uint8, copy=False),
+                    observed_mask.astype(np.uint8, copy=False),
+                    traversable_mask.astype(np.uint8, copy=False),
+                    float(meta.get("widthMm", 1600.0)),
+                    float(meta.get("depthMm", 2400.0)),
+                    float(meta.get("nearMm", 0.0)),
+                    float(target_x_mm),
+                    float(target_z_mm),
+                    float(self.config.horizon_mm),
+                    float(self.config.near_mm),
+                    int(self.config.sample_count),
+                    int(self.config.candidate_count),
+                    float(self.config.max_curvature),
+                    float(self.config.vehicle_half_width_mm),
+                    float(self.config.safety_margin_mm),
+                    float(self.config.side_region_outer_width_mm),
+                    float(self.config.obstacle_weight),
+                    float(self.config.clearance_weight),
+                    float(self.config.target_weight),
+                    float(self.config.unknown_weight),
+                    float(self.config.traversable_weight),
+                    float(self.config.curvature_weight),
+                    float(self.config.progress_weight),
+                    float(self.config.smoothness_weight),
+                    float(self.config.min_clearance_mm),
+                )
+                return [
+                    CandidatePath(
+                        index=int(row["index"]),
+                        curvature=float(row["curvature"]),
+                        points_mm=np.asarray(row["points_mm"], dtype=np.float32),
+                        points_px=[
+                            (int(point[0]), int(point[1]))
+                            for point in np.asarray(row["points_px"], dtype=np.int32)
+                        ],
+                        cost=float(row["cost"]),
+                        blocked=bool(row["blocked"]),
+                        obstacle_ratio=float(row["obstacle_ratio"]),
+                        unknown_ratio=float(row["unknown_ratio"]),
+                        traversable_ratio=float(row["traversable_ratio"]),
+                        min_clearance_mm=float(row["min_clearance_mm"]),
+                    )
+                    for row in native_rows
+                ]
+            except Exception as exc:
+                print(f"native rollout_candidates failed, falling back to Python: {exc}")
+
         curvatures = np.linspace(
             -self.config.max_curvature,
             self.config.max_curvature,
@@ -405,4 +467,3 @@ def draw_path(frame: np.ndarray, points: list[tuple[int, int]], color: tuple[int
     if len(points) < 2:
         return
     cv2.polylines(frame, [np.array(points, dtype=np.int32)], False, color, thickness, cv2.LINE_AA)
-

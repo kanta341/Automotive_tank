@@ -29,6 +29,9 @@ automotive_tank/
     scr/
       image_pipeline.py
     model/                  # ローカル専用。Git管理外
+  native/
+    automotive_tank_native.cpp
+    setup.py
   tank_control/
     linux_tank_control.py
     pc_remote_client.py
@@ -242,6 +245,25 @@ BEVウィンドウにはplanningの判断材料を直接表示します。
 - シアンの十字: ローカルターゲット
 - 黄色: 前方の障害物判定領域
 - オレンジ/青: 左右の障害物スコア領域
+
+## C++ Native Module
+
+リアルタイム処理のうち、BEVマスク生成とplanning候補経路評価はC++ native moduleとして切り出せるようにしています。実装は `native/automotive_tank_native.cpp` です。
+
+現在native化している処理:
+
+- `build_bev_masks`: IPM後の `traversable`, `obstacle`, `observed` マスク生成
+- `rollout_candidates`: BEV占有グリッド上での候補経路生成とコスト評価
+
+Python側はoptional importになっているため、native moduleがビルドされていない環境では従来のNumPy/OpenCV実装に自動でfallbackします。ビルドする場合:
+
+```bash
+cd automotive_tank/native
+python3 -m pip install pybind11
+python3 setup.py build_ext --inplace
+```
+
+SegFormerやYOLOの推論そのものはPyTorch/Ultralytics内部で低レベル実装が使われるため、単純にC++へ移すだけでは大きく速くならない可能性があります。一方で、BEV生成やplanningはPython側の配列生成・ループ・マスク参照が多いため、native化の効果を検証しやすい領域です。
 
 ## PC自動追従
 

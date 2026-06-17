@@ -1,4 +1,5 @@
 import json
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,6 +16,9 @@ from ultralytics import YOLO
 MODULE_DIR = Path(__file__).resolve().parent
 IMG_PROCESS_DIR = MODULE_DIR.parent
 MODEL_DIR = IMG_PROCESS_DIR / "model"
+NATIVE_DIR = IMG_PROCESS_DIR.parent / "native"
+if NATIVE_DIR.exists() and str(NATIVE_DIR) not in sys.path:
+    sys.path.insert(0, str(NATIVE_DIR))
 DEFAULT_SEGFORMER_DIR = MODEL_DIR / "segformer-b0-finetuned-ade-512-512"
 DEFAULT_YOLO_MODEL = MODEL_DIR / "yolo11n.pt"
 DEFAULT_BYTETRACK_CONFIG = MODEL_DIR / "bytetrack.yaml"
@@ -42,6 +46,11 @@ FLOOR_LABEL_NAMES = (
 REGION_LABEL_MIN_AREA_RATIO = 0.004
 REGION_LABEL_MIN_AREA_PX = 250
 REGION_LABEL_LIMIT = 36
+
+try:
+    from automotive_tank_native import build_bev_masks as native_build_bev_masks
+except ImportError:
+    native_build_bev_masks = None
 
 
 @dataclass(frozen=True)
@@ -308,6 +317,28 @@ def build_bev_masks(
     obstacle_near_keep_mm: float,
     obstacle_min_area_px: int,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    if native_build_bev_masks is not None:
+        try:
+            return native_build_bev_masks(
+                floor_mask.astype(np.uint8, copy=False),
+                BEV_HEIGHT,
+                BEV_WIDTH,
+                float(camera.fx),
+                float(camera.fy),
+                float(camera.cx),
+                float(camera.cy),
+                float(camera.pitch_sin),
+                float(camera.pitch_cos),
+                float(camera.config.height_mm),
+                float(camera.config.bev_world_width_mm),
+                float(camera.config.bev_world_depth_mm),
+                float(camera.config.bev_near_mm),
+                float(obstacle_near_keep_mm),
+                int(obstacle_min_area_px),
+            )
+        except Exception as exc:
+            print(f"native build_bev_masks failed, falling back to Python: {exc}")
+
     bev_y, bev_x = np.indices((BEV_HEIGHT, BEV_WIDTH), dtype=np.float32)
     x_min = -camera.config.bev_world_width_mm / 2.0
     z_min = camera.config.bev_near_mm

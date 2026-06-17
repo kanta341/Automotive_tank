@@ -26,6 +26,9 @@ automotive_tank/
     scr/
       image_pipeline.py
     model/                  # local only, ignored by Git
+  native/
+    automotive_tank_native.cpp
+    setup.py
   tank_control/
     linux_tank_control.py
     pc_remote_client.py
@@ -180,6 +183,23 @@ The Linux script keeps the same control packet format and motor logic as `linux_
 The gyro USB-webcam runtime combines two IMU cues for IPM pitch. The Linux side sends the integrated MPU6050 y-axis gyro angle and an accelerometer-derived gravity angle to the PC. The PC side uses gyro integration while the tank is moving, and when the video image is nearly stationary it corrects that angle toward the accelerometer gravity direction to suppress gyro drift.
 
 For USB-webcam person following, use `webcam_control/linux_webcam_tank_control_gyro_auto.py` on the tank and `webcam_control/pc_webcam_auto_follow_client_gyro.py` on the PC. The PC client is split into a planning module and a control module: `auto_follow_planner.py` generates a local path from the BEV occupancy grid, and `auto_follow_controller.py` tracks that path with differential motor commands. The planner follows YOLO person detections, cruises forward when no person is visible, avoids occupied BEV regions, and shows candidate paths, the selected path, the local target point, and obstacle-decision regions directly on the BEV window.
+
+## C++ Native Module
+
+The realtime BEV mask generation and planning rollout can optionally use a C++ pybind11 module in `native/automotive_tank_native.cpp`.
+
+Native kernels:
+
+- `build_bev_masks`: creates IPM BEV `traversable`, `obstacle`, and `observed` masks
+- `rollout_candidates`: generates and scores local BEV trajectory candidates
+
+The Python code automatically falls back to the NumPy/OpenCV implementation when the native module is not built.
+
+```bash
+cd automotive_tank/native
+python3 -m pip install pybind11
+python3 setup.py build_ext --inplace
+```
 
 ## PC Auto Follow
 

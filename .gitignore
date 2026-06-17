@@ -1,5 +1,8 @@
 __pycache__/
 *.py[cod]
+*.so
+*.pyd
+*.dylib
 *.log
 .DS_Store
 
@@ -19,3 +22,6 @@ img_process/model/
 img_process_outputs/
 outputs/
 captures/
+
+# Native extension build outputs
+native/build/
