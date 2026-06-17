@@ -1,10 +1,8 @@
 # Automotive Tank
 
-英語版はこちら: [README.en.md](README.en.md)
+English version: [README.en.md](https://github.com/kanta341/Automotive_tank/blob/main/README.en.md)
 
 `automotive_tank` は、戦車型RC車両をPC支援で自動走行させるためのプロジェクトです。Raspberry Pi / Linux側からPCへカメラ映像をUDPで送り、PC側でリアルタイム認識、BEV生成、ローカルプランニング、制御指令生成を行い、再びLinux側へモーター指令を送ります。
-
-![Automotive Tank prototype](img/IMG_1972.jpg)
 
 現在の主な機能は以下です。
 
@@ -27,10 +25,6 @@ automotive_tank/
   README.md
   README.en.md
   .gitignore
-  img.md
-  img/
-    IMG_1972.jpg
-    IMG_1975.jpg
   img_process/
     scr/
       image_pipeline.py
@@ -166,7 +160,7 @@ python3 tank_control/pc_vision_remote_client.py \
 - YOLO: `img_process/model/yolo11n.pt`
 - ByteTrack: `img_process/model/bytetrack.yaml`
 
-画像処理パイプラインの詳細は [img.md](img.md) を参照してください。
+画像処理パイプラインの実装は `img_process/scr/image_pipeline.py` にあります。
 
 ## USB Webカメラ実行
 
@@ -186,9 +180,68 @@ python3 webcam_control/pc_webcam_vision_remote_client.py --linux-ip <LINUX_IP_AD
 
 Linux側スクリプトは `linux_tank_control.py` と同じ制御パケット形式・モーター制御ロジックを保ちつつ、`rpicam-vid` の代わりに `ffmpeg` で `/dev/video0` を取得します。USBカメラの解像度やフォーマット設定は [webcam_control/README.md](webcam_control/README.md) を参照してください。
 
-gyro対応USB Webカメラ版では、IPMのカメラピッチ補正に2種類のIMU情報を使います。走行中はY軸ジャイロ角を使い、カメラ画像がほぼ静止している時は加速度センサの重力方向へ補正して、ジャイロドリフトを抑えます。
+## ジャイロ・加速度センサによるIPM補正
 
-USB Webカメラで人追従を行う場合は、戦車側で `webcam_control/linux_webcam_tank_control_gyro_auto.py`、PC側で `webcam_control/pc_webcam_auto_follow_client_gyro.py` を使います。PC側はplanning moduleとcontrol moduleに分離されています。`auto_follow_planner.py` がBEV占有グリッドからローカル経路を生成し、`auto_follow_controller.py` がその経路を左右モーター指令へ変換します。plannerはYOLOの人検出方向へ追従し、人が見えない時は前方巡航し、BEV上の占有領域を避ける候補経路を選びます。BEVウィンドウには候補経路、選択経路、ターゲット点、障害物判定領域が直接表示されます。
+gyro対応USB Webカメラ版では、IPMに使うカメラピッチ角を固定値だけにせず、MPU6050のジャイロと加速度センサで補正します。対象ファイルは `webcam_control/linux_webcam_tank_control_gyro.py`、`webcam_control/linux_webcam_tank_control_gyro_auto.py`、`webcam_control/pc_webcam_vision_remote_client_gyro.py`、`webcam_control/pc_webcam_auto_follow_client_gyro.py` です。
+
+Linux側では起動時に戦車を静止させ、MPU6050のY軸ジャイロbiasと、加速度センサのX/Z重力ベクトルを基準値として取得します。その後、Y軸ジャイロ角を積分して `yAxisAngleDeg` としてPCへUDP送信し、同時に加速度センサから推定した重力基準の角度を `accelYAxisAngleDeg` として送ります。Y軸角が増える方向は、カメラが上向きになる方向として扱っています。
+
+PC側では、カメラ画像のフレーム差分から「車体がほぼ止まっているか」を判定します。走行中は短時間の応答が滑らかなジャイロ積分角を使い、静止中は加速度センサの重力方向へ少しずつ補正します。これにより、ジャイロだけを積分した場合に起きる角度ドリフトを抑えつつ、走行中の細かい振動や加速度ノイズに過剰反応しないようにしています。
+
+IPMでは、カメラが上を向くほど地面に対する見下ろし角が小さくなるため、PC側では以下の関係でBEV生成用pitchを更新します。
+
+```text
+ipm_pitch_deg = camera_base_pitch_deg - applied_y_axis_angle_deg
+```
+
+主な調整項目:
+
+- `GYRO_CALIBRATION_SECONDS`: 起動時のジャイロbias・重力基準取得時間
+- `GYRO_LOW_PASS_ALPHA`: ジャイロ角速度のローパスフィルタ係数
+- `GYRO_DEADBAND`: 微小な角速度を0扱いするしきい値
+- `ACCEL_Y_AXIS_SIGN`: 加速度由来の角度符号が逆の場合に `-1.0` を指定
+- `--gyro-image-hold-motion-threshold`: 静止判定に使う画像差分しきい値
+- `--stationary-accel-correction-alpha`: 静止中に重力角へ寄せる強さ
+
+## Planning / Control
+
+USB Webカメラで人追従を行う場合は、戦車側で `webcam_control/linux_webcam_tank_control_gyro_auto.py`、PC側で `webcam_control/pc_webcam_auto_follow_client_gyro.py` を使います。PC側はplanning moduleとcontrol moduleに分離されています。
+
+- `webcam_control/auto_follow_planner.py`: BEV占有グリッドからローカル経路を生成
+- `webcam_control/auto_follow_controller.py`: 生成された経路を左右モーター指令へ変換
+
+planningは、自動運転で一般的に使われるローカルプランニングの考え方に寄せています。BEV上の `bevObstacleMask`, `bevTraversableMask`, `bevObservedMask` を占有グリッドとして扱い、戦車座標系の前方に複数の候補経路を生成し、その中から最も安全で目的に近い経路を選びます。
+
+処理の流れ:
+
+1. セマンティックセグメンテーションとIPMからBEVを作る
+2. BEVを「障害物」「走行可能」「観測済み」のマスクとして扱う
+3. YOLOで人が検出されている場合は、その人の画像内位置に応じてローカルターゲットを左右へずらす
+4. 人が見えていない場合は、前方に巡航用ターゲットを置く
+5. 戦車前方に定曲率の候補軌道を複数rolloutする
+6. 各候補をコスト評価する
+7. 最小コストの経路を選択し、control moduleへ渡す
+
+候補経路のコストには以下を含めています。
+
+- 障害物マスクとの衝突量
+- 障害物からのclearance
+- 未観測領域を通る割合
+- 走行可能領域上に乗っている割合
+- ローカルターゲットとの横方向誤差
+- 前方への進行量
+- 曲率の大きさ
+- 経路の滑らかさ
+
+control moduleでは、選ばれた経路上のlookahead点を見て、pure-pursuitに近い形で曲率を計算し、左右モーター出力へ変換します。人が見えている時は `follow-speed`、人を見失った時は `cruise-speed` を基準速度にし、選ばれた経路が障害物に近い場合は速度を落として回避寄りの動きにします。
+
+BEVウィンドウにはplanningの判断材料を直接表示します。
+
+- 灰色: rolloutした候補経路
+- 緑: 選択された経路
+- シアンの十字: ローカルターゲット
+- 黄色: 前方の障害物判定領域
+- オレンジ/青: 左右の障害物スコア領域
 
 ## PC自動追従
 

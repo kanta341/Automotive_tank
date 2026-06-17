@@ -2,8 +2,6 @@
 
 `automotive_tank` is a PC-assisted autonomous driving stack for a tank-style RC vehicle. The system streams camera images from a Raspberry Pi/Linux vehicle to a PC, runs real-time perception and local mapping on the PC, and sends motion commands back to the vehicle over UDP.
 
-![Automotive Tank prototype](img/IMG_1972.jpg)
-
 The project currently combines:
 
 - Raspberry Pi/Linux-side camera streaming and motor control
@@ -22,11 +20,8 @@ Large local assets such as model weights are kept out of Git. Place them under `
 ```text
 automotive_tank/
   README.md
+  README.en.md
   .gitignore
-  img.md
-  img/
-    IMG_1972.jpg
-    IMG_1975.jpg
   img_process/
     scr/
       image_pipeline.py
@@ -162,7 +157,7 @@ The vision pipeline uses:
 - YOLO: `img_process/model/yolo11n.pt`
 - ByteTrack: `img_process/model/bytetrack.yaml`
 
-See `img.md` for detailed image pipeline notes.
+The image pipeline implementation is in `img_process/scr/image_pipeline.py`.
 
 ## USB Webcam Runtime
 
@@ -182,9 +177,9 @@ python3 webcam_control/pc_webcam_vision_remote_client.py --linux-ip <LINUX_IP_AD
 
 The Linux script keeps the same control packet format and motor logic as `linux_tank_control.py`, but captures `/dev/video0` with `ffmpeg` instead of `rpicam-vid`. See `webcam_control/README.md` for USB camera format and resolution options.
 
-The gyro USB-webcam runtime combines two IMU cues for IPM pitch: it uses the y-axis gyro angle while the tank is moving, and when the video image is nearly stationary it corrects that angle toward the accelerometer gravity direction to suppress gyro drift.
+The gyro USB-webcam runtime combines two IMU cues for IPM pitch. The Linux side sends the integrated MPU6050 y-axis gyro angle and an accelerometer-derived gravity angle to the PC. The PC side uses gyro integration while the tank is moving, and when the video image is nearly stationary it corrects that angle toward the accelerometer gravity direction to suppress gyro drift.
 
-For USB-webcam person following, use `webcam_control/linux_webcam_tank_control_gyro_auto.py` on the tank and `webcam_control/pc_webcam_auto_follow_client_gyro.py` on the PC. The PC client is split into a planning module and a control module: `auto_follow_planner.py` generates a local path from the BEV occupancy grid, and `auto_follow_controller.py` tracks that path with differential motor commands. The planner follows YOLO person detections, cruises forward when no person is visible, avoids occupied BEV regions, and shows the candidate paths, selected path, target point, and obstacle-decision regions directly on the BEV window.
+For USB-webcam person following, use `webcam_control/linux_webcam_tank_control_gyro_auto.py` on the tank and `webcam_control/pc_webcam_auto_follow_client_gyro.py` on the PC. The PC client is split into a planning module and a control module: `auto_follow_planner.py` generates a local path from the BEV occupancy grid, and `auto_follow_controller.py` tracks that path with differential motor commands. The planner follows YOLO person detections, cruises forward when no person is visible, avoids occupied BEV regions, and shows candidate paths, the selected path, the local target point, and obstacle-decision regions directly on the BEV window.
 
 ## PC Auto Follow
 
