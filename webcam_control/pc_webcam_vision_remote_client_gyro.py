@@ -42,26 +42,46 @@ class CameraPoseState:
         self.horizontal_fov_deg = args.camera_horizontal_fov_deg
         self.vertical_fov_deg = args.camera_vertical_fov_deg
         self.base_pitch_deg = args.camera_pitch_deg
+        self.stationary_accel_correction_alpha = args.stationary_accel_correction_alpha
         self.pose = CameraPose(args.camera_height_mm, args.camera_pitch_deg, 0.0)
         self.raw_y_axis_angle_deg = 0.0
         self.applied_y_axis_angle_deg = 0.0
+        self.accel_y_axis_angle_deg = None
         self.y_axis_angle_offset_deg = 0.0
         self.image_hold_active = False
         self.image_motion_score = 0.0
+        self.angle_source = "gyro"
 
     def update_pitch(self, height_mm, pitch_deg, y_axis_angle_deg=0.0):
         with self.lock:
             self.pose = CameraPose(float(height_mm), float(pitch_deg), float(y_axis_angle_deg))
+            self.angle_source = "external"
 
-    def update_y_axis_angle(self, height_mm, y_axis_angle_deg):
+    def _apply_current_pose_locked(self, height_mm):
         # Positive y-axis gyro angle means the camera points upward.
         # CameraGeometry expects positive pitch to point downward, so invert it for IPM.
+        if self.image_hold_active:
+            if self.accel_y_axis_angle_deg is None:
+                self.angle_source = "hold"
+            else:
+                alpha = min(max(self.stationary_accel_correction_alpha, 0.0), 1.0)
+                error = self.accel_y_axis_angle_deg - self.applied_y_axis_angle_deg
+                self.applied_y_axis_angle_deg += alpha * error
+                self.angle_source = "gravity"
+            self.y_axis_angle_offset_deg = self.applied_y_axis_angle_deg - self.raw_y_axis_angle_deg
+        else:
+            self.applied_y_axis_angle_deg = self.raw_y_axis_angle_deg + self.y_axis_angle_offset_deg
+            self.angle_source = "gyro"
+
+        pitch_deg = self.base_pitch_deg - self.applied_y_axis_angle_deg
+        self.pose = CameraPose(float(height_mm), pitch_deg, self.applied_y_axis_angle_deg)
+
+    def update_y_axis_angle(self, height_mm, y_axis_angle_deg, accel_y_axis_angle_deg=None):
         with self.lock:
             self.raw_y_axis_angle_deg = float(y_axis_angle_deg)
-            if not self.image_hold_active:
-                self.applied_y_axis_angle_deg = self.raw_y_axis_angle_deg + self.y_axis_angle_offset_deg
-            pitch_deg = self.base_pitch_deg - self.applied_y_axis_angle_deg
-            self.pose = CameraPose(float(height_mm), pitch_deg, self.applied_y_axis_angle_deg)
+            if accel_y_axis_angle_deg is not None:
+                self.accel_y_axis_angle_deg = float(accel_y_axis_angle_deg)
+            self._apply_current_pose_locked(height_mm)
 
     def set_image_motion(self, motion_score, hold_active):
         with self.lock:
@@ -70,10 +90,7 @@ class CameraPoseState:
             self.image_hold_active = bool(hold_active)
             if was_holding and not self.image_hold_active:
                 self.y_axis_angle_offset_deg = self.applied_y_axis_angle_deg - self.raw_y_axis_angle_deg
-            elif not was_holding and self.image_hold_active:
-                self.applied_y_axis_angle_deg = self.raw_y_axis_angle_deg + self.y_axis_angle_offset_deg
-            pitch_deg = self.base_pitch_deg - self.applied_y_axis_angle_deg
-            self.pose = CameraPose(self.pose.height_mm, pitch_deg, self.applied_y_axis_angle_deg)
+            self._apply_current_pose_locked(self.pose.height_mm)
 
     def camera_config(self):
         with self.lock:
@@ -93,6 +110,8 @@ class CameraPoseState:
                 "ipmPitchDeg": self.pose.pitch_deg,
                 "rawYAxisAngleDeg": self.raw_y_axis_angle_deg,
                 "appliedYAxisAngleDeg": self.applied_y_axis_angle_deg,
+                "accelYAxisAngleDeg": self.accel_y_axis_angle_deg,
+                "angleSource": self.angle_source,
                 "imageHoldActive": self.image_hold_active,
                 "imageMotionScore": self.image_motion_score,
             }
@@ -193,19 +212,22 @@ def parse_camera_pose_message(message):
         payload = json.loads(message)
         height = payload.get("heightMm", payload.get("height_mm"))
         y_axis_angle = payload.get("yAxisAngleDeg", payload.get("y_axis_angle_deg"))
+        accel_y_axis_angle = payload.get("accelYAxisAngleDeg", payload.get("accel_y_axis_angle_deg"))
         pitch = payload.get("pitchDeg", payload.get("pitch_deg"))
         if height is None:
             return None
         if y_axis_angle is not None:
-            return "y_axis_angle", float(height), float(y_axis_angle)
+            accel_value = None if accel_y_axis_angle is None else float(accel_y_axis_angle)
+            return "y_axis_angle", float(height), float(y_axis_angle), accel_value
         if pitch is not None:
-            return "pitch", float(height), float(pitch)
+            return "pitch", float(height), float(pitch), None
         return None
 
     parts = [part.strip() for part in message.split(",")]
     if len(parts) < 2:
         return None
-    return "y_axis_angle", float(parts[0]), float(parts[1])
+    accel_value = float(parts[2]) if len(parts) >= 3 else None
+    return "y_axis_angle", float(parts[0]), float(parts[1]), accel_value
 
 
 def camera_pose_udp_loop(state, port, stop_state):
@@ -225,9 +247,9 @@ def camera_pose_udp_loop(state, port, stop_state):
         try:
             parsed = parse_camera_pose_message(data.decode("utf-8"))
             if parsed is not None:
-                kind, height_mm, angle_deg = parsed
+                kind, height_mm, angle_deg, accel_angle_deg = parsed
                 if kind == "y_axis_angle":
-                    state.update_y_axis_angle(height_mm, angle_deg)
+                    state.update_y_axis_angle(height_mm, angle_deg, accel_angle_deg)
                 else:
                     state.update_pitch(height_mm, angle_deg)
         except Exception as exc:
@@ -252,16 +274,19 @@ def draw_gyro_status(frame, camera_pose_state):
     status = camera_pose_state.snapshot()
     hold_text = "ON" if status["imageHoldActive"] else "OFF"
     hold_color = (0, 190, 255) if status["imageHoldActive"] else (70, 230, 130)
+    accel_text = "n/a" if status["accelYAxisAngleDeg"] is None else f"{status['accelYAxisAngleDeg']:+.2f} deg"
     lines = [
         f"gyro raw y: {status['rawYAxisAngleDeg']:+.2f} deg",
+        f"gravity y: {accel_text}",
         f"gyro applied y: {status['appliedYAxisAngleDeg']:+.2f} deg",
         f"IPM pitch: {status['ipmPitchDeg']:+.2f} deg",
+        f"angle source: {status['angleSource']}",
         f"image hold: {hold_text}  motion: {status['imageMotionScore']:.2f}",
     ]
     x = 12
     y = 26
     for index, line in enumerate(lines):
-        color = hold_color if index == 3 else (255, 255, 255)
+        color = hold_color if index == 5 else (255, 255, 255)
         cv2.putText(
             frame,
             line,
@@ -327,6 +352,12 @@ def parse_args():
         "--disable-gyro-image-hold",
         action="store_true",
         help="Disable image-stationary hold and always apply incoming gyro y-axis angle.",
+    )
+    parser.add_argument(
+        "--stationary-accel-correction-alpha",
+        type=float,
+        default=0.08,
+        help="0..1 correction factor toward accelerometer gravity angle while the image is stationary.",
     )
     return parser.parse_args()
 

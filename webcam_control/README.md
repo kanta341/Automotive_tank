@@ -27,7 +27,7 @@ For the production gyro-compensated IPM runtime, use:
 python3 webcam_control/linux_webcam_tank_control_gyro.py
 ```
 
-This version keeps the same motor and USB webcam behavior, reads the MPU6050 y-axis gyro angle with the same preprocessing as `linux_mpu6050_monitor.py`, and sends `yAxisAngleDeg` to the PC on UDP `5010`.
+This version keeps the same motor and USB webcam behavior, reads the MPU6050 y-axis gyro angle with the same preprocessing as `linux_mpu6050_monitor.py`, also estimates the y-axis angle from the accelerometer gravity vector, and sends both `yAxisAngleDeg` and `accelYAxisAngleDeg` to the PC on UDP `5010`. At startup, keep the tank still; the script records the current X/Z gravity vector as the zero-angle reference.
 
 Default video settings:
 
@@ -41,7 +41,11 @@ VIDEO_BITRATE=2000k
 PC_VIDEO_IP=172.20.10.2
 VIDEO_PORT=8000
 CONTROL_PORT=5005
+CAMERA_POSE_PORT=5010
+ACCEL_Y_AXIS_SIGN=1.0
 ```
+
+If the gravity-based y-axis angle moves in the opposite direction from the gyro angle, run with `ACCEL_Y_AXIS_SIGN=-1.0`.
 
 Override them when needed:
 
@@ -84,20 +88,23 @@ ipm_pitch_deg = camera_base_pitch_deg - y_axis_angle_deg
 The PC gyro client displays the current gyro/IPM status on the video window:
 
 - raw y-axis gyro angle
+- gravity-based y-axis angle from the accelerometer
 - applied y-axis angle
 - IPM pitch
+- active angle source
 - image-based gyro hold ON/OFF
 - image motion score
 
-When the camera image is almost unchanged, the client holds the applied gyro angle to prevent slow gyro drift from changing IPM while the tank is stopped. Tune the image hold threshold with:
+When the camera image is almost unchanged, the client treats the tank as stationary and corrects the applied angle toward the accelerometer gravity angle. During motion, it uses the gyro-integrated angle because short-term gyro motion is smoother than raw accelerometer tilt. Tune the image stationary threshold and gravity correction strength with:
 
 ```bash
 python3 webcam_control/pc_webcam_vision_remote_client_gyro.py \
   --linux-ip <LINUX_IP_ADDRESS> \
-  --gyro-image-hold-motion-threshold 2.0
+  --gyro-image-hold-motion-threshold 2.0 \
+  --stationary-accel-correction-alpha 0.08
 ```
 
-Disable the hold logic when needed:
+Disable the stationary correction logic when needed:
 
 ```bash
 python3 webcam_control/pc_webcam_vision_remote_client_gyro.py \
@@ -110,7 +117,68 @@ This opens:
 - `Tank USB Webcam Segmentation + Person Detection`
 - `Tank USB Webcam BEV`
 
-Keyboard controls are the same as the normal PC client:
+## USB Webcam Auto Follow
+
+For YOLO person-following with BEV obstacle avoidance, run the Linux side:
+
+```bash
+python3 webcam_control/linux_webcam_tank_control_gyro_auto.py
+```
+
+Then run the PC side:
+
+```bash
+python3 webcam_control/pc_webcam_auto_follow_client_gyro.py --linux-ip <LINUX_IP_ADDRESS>
+```
+
+The auto-follow client uses the same USB webcam video stream, UDP motor command format, and gyro/gravity IPM correction as the normal gyro client. Internally it is split into:
+
+- `auto_follow_planner.py`: local planning from the BEV occupancy grid
+- `auto_follow_controller.py`: path tracking to left/right motor commands
+
+The planner follows a common autonomous-driving local-planning structure:
+
+1. Convert the semantic/IPM BEV output into occupied, traversable, and observed grid masks.
+2. Choose a local target. If YOLO detects a person, the target is laterally shifted toward that person; otherwise it remains straight ahead.
+3. Roll out a lattice of constant-curvature candidate paths in the tank coordinate frame.
+4. Score each path by obstacle collision, clearance, unknown area, traversability, target alignment, progress, curvature, and smoothness.
+5. Select the lowest-cost path and pass it to the controller.
+
+The controller then uses a pure-pursuit-style lookahead point on the selected path to convert the plan into differential left/right motor commands.
+
+Control behavior:
+
+- `space`: switch between auto mode and manual keyboard mode
+- auto mode: plan a BEV path toward the largest YOLO person detection
+- if no person is detected: plan a forward cruise path
+- if obstacles are in the way: choose a lower-cost candidate path around them
+- manual mode: use the normal `w/s`, `d/c`, `a/z` keys
+
+The BEV window overlays the planning result:
+
+- gray: candidate paths
+- green: selected path
+- cyan cross: local target point
+- yellow: front corridor used for obstacle scoring
+- orange: left-side obstacle scoring region
+- blue: right-side obstacle scoring region
+
+Useful tuning options:
+
+```bash
+python3 webcam_control/pc_webcam_auto_follow_client_gyro.py \
+  --linux-ip <LINUX_IP_ADDRESS> \
+  --follow-speed 0.45 \
+  --cruise-speed 0.30 \
+  --planner-candidate-count 17 \
+  --planner-horizon-mm 1500 \
+  --safety-margin-mm 90 \
+  --front-obstacle-ratio 0.025 \
+  --front-corridor-half-width-mm 260 \
+  --controller-lookahead-mm 650
+```
+
+For the normal PC webcam clients, keyboard controls are:
 
 - `w`: both motors forward
 - `s`: both motors backward

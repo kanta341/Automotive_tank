@@ -148,6 +148,7 @@ GYRO_HZ = float(os.getenv("GYRO_HZ", "50"))
 GYRO_CALIBRATION_SECONDS = float(os.getenv("GYRO_CALIBRATION_SECONDS", "2.0"))
 GYRO_LOW_PASS_ALPHA = float(os.getenv("GYRO_LOW_PASS_ALPHA", "0.85"))
 GYRO_DEADBAND = float(os.getenv("GYRO_DEADBAND", "0.015"))
+ACCEL_Y_AXIS_SIGN = float(os.getenv("ACCEL_Y_AXIS_SIGN", "1.0"))
 CAMERA_HEIGHT_MM = float(os.getenv("CAMERA_HEIGHT_MM", "120.0"))
 CAMERA_BASE_PITCH_DEG = float(os.getenv("CAMERA_BASE_PITCH_DEG", "0.0"))
 CAMERA_POSE_PORT = int(os.getenv("CAMERA_POSE_PORT", "5010"))
@@ -188,6 +189,31 @@ def calibrate_y_gyro(mpu, seconds, hz):
     return bias
 
 
+def calibrate_y_accel_reference(mpu, seconds, hz):
+    sample_count = max(1, int(seconds * hz))
+    total_x = 0.0
+    total_z = 0.0
+    print(f"Calibrating MPU6050 gravity reference for {seconds:.1f}s. Keep the tank still...")
+    for _ in range(sample_count):
+        with I2C_LOCK:
+            ax, _, az = mpu.acceleration
+        total_x += ax
+        total_z += az
+        time.sleep(1.0 / hz)
+    ref_x = total_x / sample_count
+    ref_z = total_z / sample_count
+    print(f"MPU6050 gravity reference: ax={ref_x:+.3f} m/s^2 az={ref_z:+.3f} m/s^2")
+    return ref_x, ref_z
+
+
+def accel_y_axis_angle_deg(accel_xyz, reference_xz):
+    ax, _, az = accel_xyz
+    ref_x, ref_z = reference_xz
+    cross = ref_x * az - ref_z * ax
+    dot = ref_x * ax + ref_z * az
+    return ACCEL_Y_AXIS_SIGN * math.atan2(cross, dot) * RAD_TO_DEG
+
+
 def gyro_camera_pose_sender():
     if not ENABLE_GYRO_CAMERA_POSE:
         print("Gyro camera pose sender disabled.")
@@ -197,6 +223,7 @@ def gyro_camera_pose_sender():
         imu_i2c = busio.I2C(board.SCL, board.SDA)
         mpu = adafruit_mpu6050.MPU6050(imu_i2c, address=MPU_ADDRESS)
         gyro_bias_y = calibrate_y_gyro(mpu, GYRO_CALIBRATION_SECONDS, GYRO_HZ)
+        accel_reference_xz = calibrate_y_accel_reference(mpu, GYRO_CALIBRATION_SECONDS, GYRO_HZ)
     except Exception as exc:
         print(f"Failed to initialise MPU6050 gyro camera pose sender: {exc}")
         return
@@ -223,18 +250,21 @@ def gyro_camera_pose_sender():
         try:
             with I2C_LOCK:
                 _, raw_gyro_y, _ = mpu.gyro
+                accel_xyz = mpu.acceleration
             corrected_y = deadband(raw_gyro_y - gyro_bias_y, GYRO_DEADBAND)
             filtered_y = GYRO_LOW_PASS_ALPHA * filtered_y + (1.0 - GYRO_LOW_PASS_ALPHA) * corrected_y
             y_axis_angle_rad += filtered_y * dt
             y_axis_angle_rad = (y_axis_angle_rad + math.pi) % (2.0 * math.pi) - math.pi
 
             y_axis_angle_deg = y_axis_angle_rad * RAD_TO_DEG
+            accel_angle_deg = accel_y_axis_angle_deg(accel_xyz, accel_reference_xz)
             ipm_pitch_deg = CAMERA_BASE_PITCH_DEG - y_axis_angle_deg
             packet = json.dumps(
                 {
                     "heightMm": CAMERA_HEIGHT_MM,
                     "basePitchDeg": CAMERA_BASE_PITCH_DEG,
                     "yAxisAngleDeg": y_axis_angle_deg,
+                    "accelYAxisAngleDeg": accel_angle_deg,
                     "pitchDeg": ipm_pitch_deg,
                 }
             ).encode("utf-8")
@@ -244,6 +274,7 @@ def gyro_camera_pose_sender():
                 print(
                     "gyro camera pose = "
                     f"yAxisAngle:{y_axis_angle_deg:+.2f}deg "
+                    f"accelY:{accel_angle_deg:+.2f}deg "
                     f"ipmPitch:{ipm_pitch_deg:+.2f}deg"
                 )
                 last_print = loop_start
