@@ -1,27 +1,31 @@
 # Automotive Tank
 
-`automotive_tank` is a PC-assisted autonomous driving stack for a tank-style RC vehicle. The system streams camera images from a Raspberry Pi/Linux vehicle to a PC, runs real-time perception and local mapping on the PC, and sends motion commands back to the vehicle over UDP.
+英語版はこちら: [README.en.md](README.en.md)
+
+`automotive_tank` は、戦車型RC車両をPC支援で自動走行させるためのプロジェクトです。Raspberry Pi / Linux側からPCへカメラ映像をUDPで送り、PC側でリアルタイム認識、BEV生成、ローカルプランニング、制御指令生成を行い、再びLinux側へモーター指令を送ります。
 
 ![Automotive Tank prototype](img/IMG_1972.jpg)
 
-The project currently combines:
+現在の主な機能は以下です。
 
-- Raspberry Pi/Linux-side camera streaming and motor control
-- PC-side UDP remote driving
-- real-time semantic segmentation overlay
-- YOLO + ByteTrack human detection
-- IPM-based BEV generation using fixed camera parameters
-- command-based dead-reckoning pose estimation
-- BEV traversability mapping with later observations overwriting older map cells
-- autonomous person-following with obstacle avoidance
+- Raspberry Pi / Linux側のカメラストリーミングとモーター制御
+- PC側からのUDPキーボード操作
+- セマンティックセグメンテーションのリアルタイムoverlay
+- YOLO + ByteTrackによる人検出
+- 固定カメラパラメータとIPMによるBEV生成
+- モーター指令に基づく簡易自己位置推定
+- BEV走行可能領域のローカルマッピング
+- YOLOで検出した人への自動追従
+- BEV占有グリッドに基づくローカル経路計画と障害物回避
 
-Large local assets such as model weights are kept out of Git. Place them under `img_process/model/` on machines that run the vision pipeline.
+モデル重みなどの大容量ローカル資産はGit管理しません。認識パイプラインを動かす環境では、必要なモデルを `img_process/model/` 以下に配置してください。
 
-## Directory Layout
+## ディレクトリ構成
 
 ```text
 automotive_tank/
   README.md
+  README.en.md
   .gitignore
   img.md
   img/
@@ -30,7 +34,7 @@ automotive_tank/
   img_process/
     scr/
       image_pipeline.py
-    model/                  # local only, ignored by Git
+    model/                  # ローカル専用。Git管理外
   tank_control/
     linux_tank_control.py
     pc_remote_client.py
@@ -49,102 +53,102 @@ automotive_tank/
     auto_follow_controller.py
 ```
 
-## Runtime Roles
+## 実行時の役割
 
-Linux/Raspberry Pi:
+Linux / Raspberry Pi側:
 
-- streams H.264 camera video to the PC on UDP `8000`
-- receives control packets from the PC on UDP `5005`
-- applies smoothed left/right motor output
-- keeps support for turret/gun commands, although the keyboard clients currently send neutral turret/gun values
-- monitors battery voltage through ADS1115 when available
+- H.264カメラ映像をPCのUDP `8000` 番へ送信
+- PCからUDP `5005` 番で制御パケットを受信
+- 左右モーター出力を滑らかに変化させて適用
+- 砲台/砲身コマンドにも対応。ただし現在のキーボード系クライアントは中立値を送信
+- ADS1115が使える場合はバッテリー電圧を監視
 
-PC:
+PC側:
 
-- receives the UDP video stream
-- sends tank control packets
-- optionally runs segmentation, YOLO human detection, ByteTrack IDs, and BEV display
-- estimates vehicle pose from motor commands when running the auto-follow client
-- fuses BEV traversability observations into a local occupancy map
+- UDP映像ストリームを受信
+- 戦車の制御パケットを送信
+- 必要に応じてセマンティックセグメンテーション、YOLO人検出、ByteTrack ID付け、BEV表示を実行
+- auto-follow実行時はモーター指令から車体姿勢を簡易推定
+- BEVの走行可能/非走行可能情報をローカル占有マップへ統合
 
-## Linux Side
+## Linux側の起動
 
-Run on the tank:
+戦車側で実行します。
 
 ```bash
 python3 tank_control/linux_tank_control.py
 ```
 
-The default PC video destination is:
+デフォルトのPC映像送信先は以下です。
 
 ```text
 172.20.10.2:8000
 ```
 
-Override it if the PC IP changes:
+PCのIPが変わる場合は環境変数で指定します。
 
 ```bash
 PC_VIDEO_IP=<PC_IP_ADDRESS> python3 tank_control/linux_tank_control.py
 ```
 
-## PC Keyboard Control
+## PCキーボード操作
 
-Run on the PC:
+PC側で実行します。
 
 ```bash
 python3 tank_control/pc_remote_client.py --linux-ip <LINUX_IP_ADDRESS>
 ```
 
-Keyboard controls:
+キー操作:
 
-- `w`: both motors forward
-- `s`: both motors backward
-- `d`: left motor forward
-- `c`: left motor backward
-- `a`: right motor forward
-- `z`: right motor backward
-- `space`: stop commands
-- `q` or `Esc`: quit
+- `w`: 両輪を前進
+- `s`: 両輪を後退
+- `d`: 左モーターを前進
+- `c`: 左モーターを後退
+- `a`: 右モーターを前進
+- `z`: 右モーターを後退
+- `space`: 指令を停止
+- `q` または `Esc`: 終了
 
-The physical motor direction is inverted relative to the original numeric convention. The PC client therefore sends negative values for forward motion and positive values for backward motion.
+実機では、もともとの数値上の向きと実際のモーター回転方向が逆になっています。そのためPCクライアントでは、意味としての前進をLinuxへ送る時に負値、後退を送る時に正値へ変換しています。
 
-Default command values sent to Linux:
+Linuxへ送信されるデフォルト値:
 
-- `w`: both motors forward -> `left=-1.00`, `right=-1.00`
-- `s`: both motors backward -> `left=1.00`, `right=1.00`
-- `d`: left motor forward -> `left=-1.00`, `right=0.00`
-- `c`: left motor backward -> `left=1.00`, `right=0.00`
-- `a`: right motor forward -> `left=0.00`, `right=-1.00`
-- `z`: right motor backward -> `left=0.00`, `right=1.00`
+- `w`: 両輪前進 -> `left=-1.00`, `right=-1.00`
+- `s`: 両輪後退 -> `left=1.00`, `right=1.00`
+- `d`: 左モーター前進 -> `left=-1.00`, `right=0.00`
+- `c`: 左モーター後退 -> `left=1.00`, `right=0.00`
+- `a`: 右モーター前進 -> `left=0.00`, `right=-1.00`
+- `z`: 右モーター後退 -> `left=0.00`, `right=1.00`
 
-Reduce motor output for cautious tests:
+低出力で試す場合:
 
 ```bash
 python3 tank_control/pc_remote_client.py --linux-ip <LINUX_IP_ADDRESS> --motor-power 0.30
 ```
 
-## PC Vision + Control
+## PCビジョン + 手動制御
 
-Run on the PC when you want live segmentation, human detection, and BEV:
+セグメンテーション、人検出、BEVを表示しながら手動操作する場合に使います。
 
 ```bash
 python3 tank_control/pc_vision_remote_client.py --linux-ip <LINUX_IP_ADDRESS>
 ```
 
-This client keeps the same keyboard driving controls as `pc_remote_client.py`, and additionally opens:
+このクライアントは `pc_remote_client.py` と同じキーボード操作に加えて、以下のウィンドウを開きます。
 
 - `Tank Segmentation + Person Detection`
-  - semantic segmentation overlay
-  - semantic region labels for major segmented areas
-  - YOLO + ByteTrack person bounding boxes
+  - セマンティックセグメンテーションoverlay
+  - 主要領域のラベル表示
+  - YOLO + ByteTrackによる人のbbox
 - `Tank BEV`
-  - IPM-based bird's-eye view from floor-like semantic regions
+  - 床らしいラベルを使ったIPMベースのbird's-eye view
 
-BEV floor-like labels include `floor`, `sidewalk`, `road`, `grass`, `earth`, `field`, `sand`, `path`, `stairs`, `stairway`, `runway`, `dirt track`, `land`, `step`, `water`, and `bed`.
+BEVで床・走行可能領域として扱うラベルには、`floor`, `sidewalk`, `road`, `grass`, `earth`, `field`, `sand`, `path`, `stairs`, `stairway`, `runway`, `dirt track`, `land`, `step`, `water`, `bed` を含めています。
 
-The display windows intentionally do not draw debug/status text over the real-time images. The only text drawn on the overlay is semantic class labeling for segmented regions.
+通常のビジョンクライアントでは、リアルタイム画像上にデバッグ文字列を重ねません。overlay上の文字はセグメンテーション領域ラベルのみです。
 
-Useful options:
+主なオプション:
 
 ```bash
 python3 tank_control/pc_vision_remote_client.py \
@@ -156,58 +160,58 @@ python3 tank_control/pc_vision_remote_client.py \
   --camera-pitch-deg 0
 ```
 
-The vision pipeline uses:
+認識パイプラインで使うモデル:
 
 - SegFormer: `img_process/model/segformer-b0-finetuned-ade-512-512/`
 - YOLO: `img_process/model/yolo11n.pt`
 - ByteTrack: `img_process/model/bytetrack.yaml`
 
-See `img.md` for detailed image pipeline notes.
+画像処理パイプラインの詳細は [img.md](img.md) を参照してください。
 
-## USB Webcam Runtime
+## USB Webカメラ実行
 
-If the Raspberry Pi CSI camera connector is unavailable, use the USB webcam runtime in `webcam_control/`.
+Raspberry PiのCSIカメラコネクタが使えない場合は、`webcam_control/` のUSB Webカメラ版を使います。
 
-Linux/Raspberry Pi side:
+Linux / Raspberry Pi側:
 
 ```bash
 python3 webcam_control/linux_webcam_tank_control.py
 ```
 
-PC side:
+PC側:
 
 ```bash
 python3 webcam_control/pc_webcam_vision_remote_client.py --linux-ip <LINUX_IP_ADDRESS>
 ```
 
-The Linux script keeps the same control packet format and motor logic as `linux_tank_control.py`, but captures `/dev/video0` with `ffmpeg` instead of `rpicam-vid`. See `webcam_control/README.md` for USB camera format and resolution options.
+Linux側スクリプトは `linux_tank_control.py` と同じ制御パケット形式・モーター制御ロジックを保ちつつ、`rpicam-vid` の代わりに `ffmpeg` で `/dev/video0` を取得します。USBカメラの解像度やフォーマット設定は [webcam_control/README.md](webcam_control/README.md) を参照してください。
 
-The gyro USB-webcam runtime combines two IMU cues for IPM pitch: it uses the y-axis gyro angle while the tank is moving, and when the video image is nearly stationary it corrects that angle toward the accelerometer gravity direction to suppress gyro drift.
+gyro対応USB Webカメラ版では、IPMのカメラピッチ補正に2種類のIMU情報を使います。走行中はY軸ジャイロ角を使い、カメラ画像がほぼ静止している時は加速度センサの重力方向へ補正して、ジャイロドリフトを抑えます。
 
-For USB-webcam person following, use `webcam_control/linux_webcam_tank_control_gyro_auto.py` on the tank and `webcam_control/pc_webcam_auto_follow_client_gyro.py` on the PC. The PC client is split into a planning module and a control module: `auto_follow_planner.py` generates a local path from the BEV occupancy grid, and `auto_follow_controller.py` tracks that path with differential motor commands. The planner follows YOLO person detections, cruises forward when no person is visible, avoids occupied BEV regions, and shows the candidate paths, selected path, target point, and obstacle-decision regions directly on the BEV window.
+USB Webカメラで人追従を行う場合は、戦車側で `webcam_control/linux_webcam_tank_control_gyro_auto.py`、PC側で `webcam_control/pc_webcam_auto_follow_client_gyro.py` を使います。PC側はplanning moduleとcontrol moduleに分離されています。`auto_follow_planner.py` がBEV占有グリッドからローカル経路を生成し、`auto_follow_controller.py` がその経路を左右モーター指令へ変換します。plannerはYOLOの人検出方向へ追従し、人が見えない時は前方巡航し、BEV上の占有領域を避ける候補経路を選びます。BEVウィンドウには候補経路、選択経路、ターゲット点、障害物判定領域が直接表示されます。
 
-## PC Auto Follow
+## PC自動追従
 
-Run this client when you want the tank to move automatically from camera perception:
+カメラ認識に基づいて自動走行させる場合に使います。
 
 ```bash
 python3 tank_control/pc_auto_follow_client.py --linux-ip <LINUX_IP_ADDRESS>
 ```
 
-Behavior:
+挙動:
 
-- If YOLO + ByteTrack sees a person, the tank drives toward the person's horizontal image direction.
-- If no person is detected, the tank normally moves forward.
-- If BEV detects an obstacle in the forward corridor, the tank turns toward the side with fewer nearby obstacles.
-- If vision processing briefly drops a frame or has no fresh result, the PC keeps sending the last auto command instead of immediately sending stop.
-- If vision results stay stale for too long, the PC stops the auto command as a safety fallback.
-- The PC estimates tank pose from the left/right motor commands and overlays each BEV traversability result onto a local occupancy map.
-- When the same map cell is observed as both traversable and blocked over time, the later observation overwrites the older one.
-- `space` toggles between auto mode and manual keyboard mode.
-- In manual mode, the keys are the same as `pc_remote_client.py`: `w/s`, `d/c`, `a/z`.
-- `q` or `Esc` quits.
+- YOLO + ByteTrackで人が見えている場合、その人の画面内水平方向へ向かう
+- 人が検出されない場合は基本的に前進
+- BEVで前方通路に障害物を検出した場合、近傍障害物が少ない側へ旋回
+- ビジョン処理が一時的にフレーム落ちした場合、すぐ停止せず直近のauto指令を送り続ける
+- ビジョン結果が一定時間古くなった場合は安全側としてauto指令を停止
+- PC側で左右モーター指令から車体位置を簡易推定し、各フレームのBEV走行可能情報をローカル占有マップへ統合
+- 同じマップセルが走行可能/非走行可能の両方として観測された場合、後から得た観測を優先
+- `space` でauto modeとmanual keyboard modeを切り替え
+- manual modeでは `pc_remote_client.py` と同じ `w/s`, `d/c`, `a/z` を使用
+- `q` または `Esc` で終了
 
-Useful tuning options:
+主な調整オプション:
 
 ```bash
 python3 tank_control/pc_auto_follow_client.py \
@@ -223,42 +227,42 @@ python3 tank_control/pc_auto_follow_client.py \
   --bev-obstacle-near-keep-mm 350
 ```
 
-The auto client uses the same inverted motor convention as the keyboard client: semantic forward motion is converted to negative `left/right` values before sending to Linux.
+auto clientもキーボードクライアントと同じモーター向き補正を使います。意味としての前進は、Linuxへ送信する前に負の `left/right` 値へ変換されます。
 
-The Linux controller still has its own communication timeout. Keep the PC auto client running continuously; it sends UDP control packets at 50 Hz even when the vision pipeline is processing in the background.
+Linux側コントローラーにも通信タイムアウトがあります。PC側auto clientはビジョン処理中でも50 HzでUDP制御パケットを送り続ける前提です。
 
-Local mapping is dead reckoning only; there are no wheel encoders or external localization sensors in this estimate. Tune these values on the actual tank:
+ローカルマッピングはdead reckoningのみです。ホイールエンコーダや外部自己位置推定センサは使っていません。実機に合わせて以下を調整してください。
 
-- `--max-wheel-speed-mm-s`: estimated full-power wheel speed
-- `--wheel-base-mm`: effective left/right track spacing
-- `--left-motor-scale`, `--right-motor-scale`: correction for left/right motor mismatch
-- `--motor-ramp-per-s`: estimated command ramp rate; default `2.5` matches the Linux motor ramp
-- `--map-size-mm`, `--map-resolution-mm`: local occupancy map size and cell resolution
-- `--bev-obstacle-near-keep-mm`: depth kept as blocked for each connected non-floor BEV region
+- `--max-wheel-speed-mm-s`: フル出力時の推定車輪速度
+- `--wheel-base-mm`: 実効的な左右履帯/車輪間隔
+- `--left-motor-scale`, `--right-motor-scale`: 左右モーター差の補正
+- `--motor-ramp-per-s`: 指令値のランプ速度推定。デフォルト `2.5` はLinux側の `0.05 / 0.02 s` に対応
+- `--map-size-mm`, `--map-resolution-mm`: ローカル占有マップのサイズとセル解像度
+- `--bev-obstacle-near-keep-mm`: 非床領域を障害物として保持する奥行き
 
-The BEV obstacle mask intentionally keeps only the near side of each connected non-floor region. This reduces false blocked areas caused by tall objects being projected onto the ground plane by IPM. Farther cells in that same projected blob are treated as traversable, so later observations from a better angle can cleanly overwrite older map cells.
+BEVの障害物マスクでは、connectedな非床領域の手前側だけを障害物として保持します。これは背の高い物体がIPMによって地面上へ引き伸ばされ、実際より奥まで非走行可能に見える問題を抑えるためです。同じblobの奥側セルは走行可能扱いに戻すため、別角度からの後続観測でマップを自然に上書きできます。
 
-## UDP Control Packet
+## UDP制御パケット
 
-PC sends this packet to Linux UDP port `5005`:
+PCからLinuxのUDP `5005` 番へ以下を送ります。
 
 ```text
 left,right,yaw,pitch,fire,isGameActive
 ```
 
-Example:
+例:
 
 ```text
 1.00,1.00,0.00,0.00,0,1
 ```
 
-Value ranges:
+値の範囲:
 
-- `left`, `right`, `yaw`, `pitch`: `-1.0` to `1.0`
-- `fire`: reserved, currently `0`
-- `isGameActive`: `0` or `1`
+- `left`, `right`, `yaw`, `pitch`: `-1.0` から `1.0`
+- `fire`: 予約。現在は `0`
+- `isGameActive`: `0` または `1`
 
-The current keyboard clients send:
+現在のキーボード系クライアントは以下を送ります。
 
 ```text
 yaw=0.00
@@ -266,21 +270,23 @@ pitch=0.00
 fire=0
 ```
 
-Linux receives `left` and `right` as target values, then ramps each motor toward the target by `0.05` every `0.02 s`. A command from `0.00` to `1.00` or `-1.00` therefore reaches full output in about `0.4 s`.
+Linux側は `left` と `right` をtarget値として受け取り、各モーター出力を `0.02 s` ごとに `0.05` ずつtargetへ近づけます。したがって `0.00` から `1.00` または `-1.00` へ変化するには約 `0.4 s` かかります。
 
 ## PC Gamepad Client
 
-`pc_gamepad_remote_client.py` is retained for later use, but it depends on the controller being visible to pygame as a gamepad. List detected gamepads:
+`pc_gamepad_remote_client.py` は今後の利用のために残しています。ただしpygameからゲームパッドとして見えている必要があります。
+
+検出されているゲームパッド一覧:
 
 ```bash
 python3 tank_control/pc_gamepad_remote_client.py --list-gamepads
 ```
 
-If pygame reports `Found 0 gamepad(s).`, use the keyboard or vision client instead.
+`Found 0 gamepad(s).` と表示される場合は、キーボード操作またはビジョンクライアントを使ってください。
 
-## Dependencies
+## 依存関係
 
-PC side:
+PC側:
 
 - Python 3
 - OpenCV Python (`cv2`)
@@ -290,9 +296,9 @@ PC side:
 - transformers
 - ultralytics
 - FFmpeg
-- pygame only for `pc_gamepad_remote_client.py`
+- `pc_gamepad_remote_client.py` を使う場合のみpygame
 
-Linux/Raspberry Pi side:
+Linux / Raspberry Pi側:
 
 - Python 3
 - `gpiozero`
@@ -302,16 +308,16 @@ Linux/Raspberry Pi side:
 - `board`
 - `busio`
 
-## Git Policy
+## Git管理方針
 
-The Git repository should track source code and documentation only. Keep these local and ignored:
+Gitではソースコードとドキュメントのみを管理します。以下はローカルに置き、Git管理外にします。
 
 - `img_process/model/`
-- generated outputs
-- captures/videos
-- virtual environments
-- Python caches
+- 生成物
+- キャプチャ画像/動画
+- 仮想環境
+- Pythonキャッシュ
 
-## Project Notes
+## プロジェクトメモ
 
-The software in this repository focuses on the perception, BEV projection, local mapping, remote-control, and autonomous-control layers. The physical tank platform and hardware-side construction were produced by another student; this repository builds on that platform to experiment with autonomous-vehicle-style perception and control on a compact RC vehicle.
+このリポジトリのソフトウェアは、認識、BEV投影、ローカルマッピング、遠隔操作、自律制御のレイヤーを扱います。物理的な戦車プラットフォームとハードウェア側の製作は別の学生によるものです。このリポジトリでは、そのプラットフォーム上で自動運転に近い認識・経路計画・制御技術を小型RC車両に実装し、検証することを目的としています。
